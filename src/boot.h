@@ -25,6 +25,7 @@ typedef struct {
     uint32_t* framebuffer;
     uint64_t framebuffer_size;
     uint16_t framebuffer_stride, framebuffer_height, framebuffer_width;
+    bool framebuffer_red_low;
     const void* rsdp;
     console_state_t console;
 } boot_info_t;

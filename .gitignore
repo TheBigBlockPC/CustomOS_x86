@@ -5,3 +5,5 @@ kernel.exe
 *.img
 *.elf
 build/
+/test_env/BIN/PIXELS.RAW
+image.jpg

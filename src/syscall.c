@@ -22,12 +22,7 @@
 
 #define SYSCALL_STACK_SIZE (16 * 1024)
 
-#define USER_CODE_BASE 0x400000ULL
-//#define USER_CODE_SIZE 0x80000000ULL
 #define USER_LIMIT 0x0000800000000000ULL
-#define USER_CODE_SIZE (USER_LIMIT-USER_CODE_BASE)
-
-#define USER_FB_VA 0x0000000010000000ULL
 // ============================================
 // Kernel syscall stack
 // ============================================
@@ -82,44 +77,48 @@ void syscall_set_stack(uint64_t stack_top)
 // SYS_WRITE
 // ============================================
 
-// Temporary validation for the fixed user code
-// page used by your current test.
-// Not a general-purpose user-pointer validator.
-
-static bool valid_user_buffer(
-    uint64_t address,
-    uint64_t length,
-    bool write
-) {
-    if (length > 256)
+/* Validate each page and its access permissions before touching user memory. */
+static bool valid_user_buffer(uint64_t address, uint64_t length, bool write)
+{
+    if (!length) return true;
+    if (address < PAGE_SIZE_4K || address >= USER_LIMIT || length > USER_LIMIT - address)
         return false;
-
-    if (address < USER_CODE_BASE)
-        return false;
-
-    uint64_t offset = address - USER_CODE_BASE;
-
-    if (offset >= USER_CODE_SIZE || length > USER_CODE_SIZE - offset)
-        return false;
-#ifdef PLATFORM_RPI
     while (length) {
-        uint64_t physical;
-        if (!rpi_user_translate(address, write, &physical)) return false;
-        uint64_t chunk = get_min(length, PAGE_SIZE - (address & (PAGE_SIZE - 1)));
+        if (!mmu_user_access(address, write)) return false;
+        uint64_t chunk = get_min(length, PAGE_SIZE_4K - (address & (PAGE_SIZE_4K - 1)));
         length -= chunk;
         address += chunk;
     }
-#else
-    (void)write;
-#endif
     return true;
+}
+
+static bool copy_request(void* destination, uint64_t address, uint64_t size)
+{
+    if (!valid_user_buffer(address, size, false)) return false;
+    memory_copy(destination, (const void*)address, size);
+    return true;
+}
+
+static bool copy_user_string(char* destination, uint64_t address, uint64_t capacity)
+{
+    for (uint64_t copied = 0; copied < capacity;) {
+        if (address < PAGE_SIZE_4K || address >= USER_LIMIT || !mmu_user_access(address, false))
+            return false;
+        uint64_t chunk = get_min(capacity - copied, PAGE_SIZE_4K - (address & (PAGE_SIZE_4K - 1)));
+        for (uint64_t i = 0; i < chunk; i++) {
+            char c = *(const char*)address++;
+            destination[copied++] = c;
+            if (!c) return true;
+        }
+    }
+    return false;
 }
 
 static uint64_t sys_write(
     uint64_t address,
     uint64_t length
 ) {
-    if (!valid_user_buffer(address, length, false))
+    if (length > 256 || !valid_user_buffer(address, length, false))
         return (uint64_t)-1;
 
     const char* text = (const char*)address;
@@ -155,21 +154,80 @@ static uint64_t sys_gfx(
     process_t* proc,
     uint64_t fb_desc_ptr
 ) {
-    /* The user ABI ends at the framebuffer pointer (before visible_width). */
-    if (!valid_user_buffer(fb_desc_ptr, __builtin_offsetof(fb_t, visible_width), true))
+    /* Color and visible-width metadata occupy the old alignment padding. */
+    _Static_assert(sizeof(fb_t) == 16 && __builtin_offsetof(fb_t, fb) == 8, "SYS_GFX ABI");
+    if (!valid_user_buffer(fb_desc_ptr, sizeof(fb_t), true))
         return (uint64_t)-1;
-    fb_t* fb_desc = (fb_t*)fb_desc_ptr;
 
     fb_t fb = get_fb();
-    uint16_t w = fb.w;
-    uint16_t h = fb.h;
-    fb_desc->w = w;
-    fb_desc->h = h;
-    fb_desc->fb = (uint32_t*)um_mmap(proc,(uint64_t)(fb.fb), w * h * 4, PAGE_RW | PAGE_NX | PAGE_USER);
+    fb.fb = (uint32_t*)um_mmap(proc, (uint64_t)fb.fb, (uint64_t)fb.w * fb.h * 4,
+                               PAGE_RW | PAGE_NX | PAGE_USER);
+    memory_copy((void*)fb_desc_ptr, &fb, sizeof(fb));
 #ifdef PLATFORM_RPI
     rpi_program_graphics();
 #endif
     
+    return 0;
+}
+
+static uint64_t sys_open(file_descriptors_t* files, uint64_t address)
+{
+    char path[VFS_PATH_MAX + 1];
+    if (!copy_user_string(path, address, sizeof(path))) return VFS_BAD_FD;
+    return fd_open(files, vfs_resolve(vfs_root(), path));
+}
+
+static int sys_file_read(vfs_node_t* node, uint64_t address)
+{
+    if (!node) return VFS_READ_MISSING;
+    if (!node->ops->read) return VFS_READ_DENIED;
+    vfs_io_args_t request;
+    if (!copy_request(&request, address, sizeof(request))) return VFS_READ_MEMORY;
+    uint64_t length = vfs_getsize(node);
+    if (request.offset > length || request.size > length - request.offset) return VFS_READ_SIZE;
+    if (!valid_user_buffer(request.buffer, request.size, true)) return VFS_READ_MEMORY;
+    return vfs_read(node, request.offset, (void*)request.buffer, request.size);
+}
+
+static int sys_file_write(file_descriptors_t* files, uint64_t id, uint64_t address)
+{
+    vfs_node_t* node = fd_get(files, id);
+    if (id && (!node || (node->flags & VFS_READONLY) || !node->ops->write))
+        return VFS_WRITE_DENIED;
+    vfs_io_args_t request;
+    if (!copy_request(&request, address, sizeof(request))) return VFS_WRITE_MEMORY;
+    if (!id) return sys_write(request.buffer, request.size) == UINT64_MAX ?
+                    VFS_WRITE_MEMORY : VFS_WRITE_OK;
+    if (!valid_user_buffer(request.buffer, request.size, false)) return VFS_WRITE_MEMORY;
+    return vfs_write(node, request.offset, (const void*)request.buffer, request.size);
+}
+
+static uint64_t sys_create(vfs_node_t* directory, uint64_t address)
+{
+    vfs_create_args_t request;
+    char name[VFS_NAME_MAX + 1];
+    if (!directory || !copy_request(&request, address, sizeof(request)) || request.reserved ||
+        !copy_user_string(name, request.name, sizeof(name))) return VFS_BAD_FD;
+    return vfs_create(directory, name, request.flags, request.size) ? 0 : VFS_BAD_FD;
+}
+
+static int sys_remove(vfs_node_t* directory, uint64_t address)
+{
+    vfs_remove_args_t request;
+    char name[VFS_NAME_MAX + 1];
+    if (!directory) return VFS_REMOVE_MISSING;
+    if (!copy_request(&request, address, sizeof(request)) ||
+        !copy_user_string(name, request.name, sizeof(name))) return VFS_REMOVE_DENIED;
+    return vfs_remove(directory, name);
+}
+
+static int sys_get_size(vfs_node_t* node, uint64_t address)
+{
+    if (!node) return VFS_READ_MISSING;
+    vfs_size_args_t result;
+    if (!valid_user_buffer(address, sizeof(result), true)) return VFS_READ_MEMORY;
+    result.size = vfs_getsize(node);
+    memory_copy((void*)address, &result, sizeof(result));
     return 0;
 }
 
@@ -190,6 +248,7 @@ uint64_t syscall_dispatch(
         case SYS_ADD:
             return sys_add(arg0, arg1);
         case SYS_EXIT:
+            fd_close_all(&proc->files);
             proc->state = PROCESS_TERMINATED;
             proc->exit_code = arg0;
 #ifdef PLATFORM_RPI
@@ -219,6 +278,20 @@ uint64_t syscall_dispatch(
             asm volatile("int $0x81" ::: "memory");
 #endif
             return 0;
+        case SYS_OPEN:
+            return sys_open(&proc->files, arg0);
+        case SYS_CLOSE:
+            return fd_close(&proc->files, arg0);
+        case SYS_READ:
+            return sys_file_read(fd_get(&proc->files, arg0), arg1);
+        case SYS_FILE_WRITE:
+            return sys_file_write(&proc->files, arg0, arg1);
+        case SYS_CREATE:
+            return sys_create(fd_get(&proc->files, arg0), arg1);
+        case SYS_REMOVE:
+            return sys_remove(fd_get(&proc->files, arg0), arg1);
+        case SYS_GET_SIZE:
+            return sys_get_size(fd_get(&proc->files, arg0), arg1);
         /*case SYS_PRESENT:
             present();
             return 0;*/

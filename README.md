@@ -23,4 +23,7 @@ The periodic local APIC timer API and HPET calibration are described in
 timer driver host checks.
 
 Run `python3 tests/run_elf_x86.py` to verify ELF loading, BSS, heap reuse,
-process exit, and repeated launches through the x86 shell.
+process exit, VFS syscalls, and repeated launches through the x86 shell.
+
+Use `fs` to browse the VFS and `PIXELS` to run the file-to-framebuffer demo.
+See the [VFS and syscall guide](docs/vfs.md).

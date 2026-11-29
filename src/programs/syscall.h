@@ -2,6 +2,7 @@
 #define SYSCALL_H
 
 #include <stdint.h>
+#include "../vfs_abi.h"
 
 #define SYS_WRITE   1
 #define SYS_ADD     2
@@ -57,15 +58,18 @@ static inline void sys_write(
 }
 
 typedef struct {
-    uint16_t w;
+    uint16_t w; /* Row stride in pixels. */
     uint16_t h;
+    uint16_t visible_width;
+    uint8_t red_shift;
+    uint8_t reserved;
     uint32_t* fb;
 } fb_t;
 
-static inline void sys_gfx(
+static inline uint64_t sys_gfx(
     fb_t* fb_desc
 ) {
-    syscall2(
+    return syscall2(
         SYS_GFX,
         (uint64_t)fb_desc,
         0
@@ -81,6 +85,48 @@ static inline void* sys_alloc(
     );
 }
 static inline void sys_yield(void) { syscall2(SYS_YIELD, 0, 0); }
+
+static inline uint64_t sys_open(const char* path)
+{
+    return syscall2(SYS_OPEN, (uint64_t)path, 0);
+}
+
+static inline int sys_close(uint64_t fd)
+{
+    return syscall2(SYS_CLOSE, fd, 0);
+}
+
+static inline int sys_read(uint64_t fd, uint64_t offset, void* buffer, uint64_t size)
+{
+    vfs_io_args_t request = {offset, (uint64_t)buffer, size};
+    return syscall2(SYS_READ, fd, (uint64_t)&request);
+}
+
+static inline int sys_file_write(uint64_t fd, uint64_t offset, const void* buffer, uint64_t size)
+{
+    vfs_io_args_t request = {offset, (uint64_t)buffer, size};
+    return syscall2(SYS_FILE_WRITE, fd, (uint64_t)&request);
+}
+
+static inline uint64_t sys_create(uint64_t directory, const char* name, uint32_t flags, uint64_t size)
+{
+    vfs_create_args_t request = {(uint64_t)name, size, flags, 0};
+    return syscall2(SYS_CREATE, directory, (uint64_t)&request);
+}
+
+static inline int sys_remove(uint64_t directory, const char* name)
+{
+    vfs_remove_args_t request = {(uint64_t)name};
+    return syscall2(SYS_REMOVE, directory, (uint64_t)&request);
+}
+
+static inline int sys_get_size(uint64_t fd, uint64_t* size)
+{
+    vfs_size_args_t result;
+    int status = syscall2(SYS_GET_SIZE, fd, (uint64_t)&result);
+    if (!status) *size = result.size;
+    return status;
+}
 
 static inline void sys_free(
     void* addr

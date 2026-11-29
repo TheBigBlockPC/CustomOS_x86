@@ -12,7 +12,7 @@ int main(void) {
     while(1){
         for(int y = 0;y<height;y++){
             for(int x = 0;x<width;x++){
-                //fb[x + y*width] = x+y+t;
+                fb[x + y*width] = x+y+t;
             }
         }
         t++;

@@ -11,10 +11,16 @@
 static uint16_t stride;
 static uint16_t height;
 static uint16_t visible_width;
+static uint8_t red_shift = 16;
 static uint32_t *fb;
 static uint32_t *back_fb;
 static uint64_t fb_size;
 static bool double_buffered = false;
+
+void dp_set_pixel_order(bool red_low)
+{
+    red_shift = red_low ? 0 : 16;
+}
 
 void dp_set_FB(uint32_t *fb_base, uint16_t row_stride, uint16_t h, uint16_t w){
     stride = row_stride;
@@ -52,15 +58,8 @@ void present(){
 }
 
 fb_t get_fb(){
-    fb_t fb_desc;
-    fb_desc.w = stride;
-    fb_desc.h = height;
-    fb_desc.visible_width = visible_width;
-    if(double_buffered){
-        fb_desc.fb = &back_fb[0];
-    }else{
-        fb_desc.fb = &fb[0];
-    }
-    
-    return fb_desc;
+    return (fb_t) {
+        .w = stride, .h = height, .visible_width = visible_width,
+        .red_shift = red_shift, .fb = double_buffered ? back_fb : fb,
+    };
 }

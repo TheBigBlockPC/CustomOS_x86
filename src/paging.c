@@ -219,7 +219,7 @@ static inline uint64_t *phys_to_table(uint64_t phys) {
     return (uint64_t *)(mem_phys_to_virt(phys));
 }
 
-bool virt_to_phys(uint64_t va, uint64_t *pa) {
+static bool translate(uint64_t va, uint64_t *pa, uint64_t required) {
     // Check LA48 canonicality
     uint64_t upper = va >> 48;
     uint64_t sign = (va >> 47) & 1;
@@ -240,7 +240,7 @@ bool virt_to_phys(uint64_t va, uint64_t *pa) {
         uint64_t *table = phys_to_table(table_phys);
         uint64_t entry = table[indices[level]];
 
-        if (!(entry & PAGE_PRESENT))
+        if ((entry & required) != required)
             return false;
 
         // Huge pages: 1 GiB at PDPT, 2 MiB at PD
@@ -261,6 +261,18 @@ bool virt_to_phys(uint64_t va, uint64_t *pa) {
 
     *pa = table_phys | (va & 0xFFF);
     return true;
+}
+
+bool virt_to_phys(uint64_t va, uint64_t* pa)
+{
+    return translate(va, pa, PAGE_PRESENT);
+}
+
+bool mmu_user_access(uint64_t va, bool write)
+{
+    uint64_t pa;
+    return va < 0x0000800000000000ULL &&
+           translate(va, &pa, PAGE_PRESENT | PAGE_USER | (write ? PAGE_RW : 0));
 }
 
 void prefill_PML4(){

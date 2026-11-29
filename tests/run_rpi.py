@@ -19,6 +19,7 @@ import tempfile
 import time
 
 sys.dont_write_bytecode = True
+from pixels_display import wait_for_pixels
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -150,10 +151,16 @@ def boot(args, temporary, disk, label):
                 else:
                     send('fs')
                     listing = send('ls')
+                assert b'BIN/' in listing and b'data/' in listing and b'dev/' in listing
+                send('cd /data')
+                assert b'BIN/' not in send('ls')
+                send('exit', b'\r\n> ')
+                send('fat')
+                listing = send('ls')
                 assert b'README' in listing and b'KERNEL8' in listing and b'BIN' in listing
                 contents = send('cat README')
                 assert b'CustomOS Raspberry Pi 4 ARM64' in contents
-                assert b'Use fs, ls, cd NAME, cat NAME and exit over UART.' in contents
+                assert b'Use fs for the VFS and fat for the boot volume.' in contents
                 assert b'arm_64bit=1' in send('cat CONFIG')
                 send('cd BIN')
                 listing = send('ls')
@@ -180,7 +187,18 @@ def boot(args, temporary, disk, label):
                     send_keys(['esc'], success)
                 else:
                     send('\x1b', success)
+                offset = len(transcript)
+                process.stdin.write(b'PIXELS\r')
+                process.stdin.flush()
+                wait_for(b'Drawing /BIN/PIXELS.RAW', offset)
+                wait_for_pixels(lambda filename: qmp('screendump', {'filename': filename}),
+                                temporary / (label + '-pixels.ppm'),
+                                ROOT / 'build/rpi/boot/BIN/PIXELS.RAW',
+                                ROOT / 'build/rpi/pixels_image.h', args.timeout)
+                send('\x1b', success)
                 if label == 'probes':
+                    for _ in range(2):
+                        assert b'VFS syscall checks passed' in send('VFSPROBE', success)
                     result = send('PROBE', success)
                     assert b'ARM64 syscall/BSS/heap checks passed' in result
                     fault = b'ARM64 program exited: 0xFFFFFFFFFFFFFFFF\r\n'
@@ -204,7 +222,10 @@ def boot(args, temporary, disk, label):
                 if args.usb:
                     assert b'USB: no supported boot keyboard found' in transcript
                 assert b'No usable storage drive' in transcript
-                assert b'No mounted filesystem' in send('fs', b'\r\n> ')
+                assert b'No mounted filesystem' in send('fat', b'\r\n> ')
+                send('fs')
+                listing = send('ls')
+                assert b'BIN/' in listing and b'data/' in listing and b'dev/' in listing
             suffix = ' and USB keyboard/TTY checks' if args.usb and disk else ''
             print(f'PASS: Pi {label} boot and UART/filesystem checks{suffix}' +
                   ('; concurrent ELF programs, graphics and exit' if disk else ''), flush=True)
@@ -262,6 +283,17 @@ def main():
                                 '-Wl,-e,_start', '-Wl,-Ttext=0x400000', '-Wl,-z,max-page-size=4096',
                                 str(ROOT / 'src/programs/crt0.S'), str(ROOT / 'tests/rpi_program_probe.c'),
                                 '-o', str(tree / 'BIN' / (name + '.ELF'))], check=True)
+            subprocess.run([os.environ.get('CLANG', 'clang'), '--target=aarch64-none-elf',
+                            '-mcpu=cortex-a72', '-mgeneral-regs-only', '-ffreestanding',
+                            '-fno-builtin', '-fno-stack-protector', '-fno-pic', '-fno-pie',
+                            '-nostdlib', '-static', '-fuse-ld=lld', '-O2',
+                            '-Wl,-e,_start', '-Wl,-Ttext=0x400000', '-Wl,-z,max-page-size=4096',
+                            '-I', str(ROOT / 'build/rpi'),
+                            str(ROOT / 'src/programs/crt0.S'), str(ROOT / 'tests/vfs_probe.c'),
+                            '-o', str(tree / 'BIN/VFSPROBE.ELF')], check=True)
+            directory = tree / 'BIN/Long directory'
+            directory.mkdir()
+            (directory / 'Long pixels fixture.dat').write_bytes(b'hello world!')
             original = (tree / 'BIN/HELLO.ELF').read_bytes()
             (tree / 'BIN/TRUNC.ELF').write_bytes(original[:20])
             invalid = bytearray(original)

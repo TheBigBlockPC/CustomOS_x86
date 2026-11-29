@@ -116,7 +116,7 @@ static void framebuffer_init(void)
     };
     request[0] = sizeof(request);
     memory_copy(message, request, sizeof(request));
-    if (!rpi_property(message) || message[15] != 32 || !message[23] ||
+    if (!rpi_property(message) || message[15] != 32 || message[19] > 1 || !message[23] ||
         message[5] != 640 || message[6] != 480 ||
         message[28] < 640 * 4 || message[28] / 4 > 65535 ||
         message[24] < (uint64_t)message[28] * 480)
@@ -124,6 +124,7 @@ static void framebuffer_init(void)
     framebuffer_phys = message[23] & 0x3fffffff;
     framebuffer_bytes = message[24];
     dp_set_FB((void*)(HHDM_BASE + framebuffer_phys), message[28] / 4, 480, 640);
+    dp_set_pixel_order(message[19] == 1);
 }
 
 static uint32_t be32(const uint8_t* p)

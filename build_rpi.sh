@@ -26,7 +26,7 @@ flags=(--target=aarch64-none-elf -mcpu=cortex-a72 -mgeneral-regs-only
   src/kernel.c src/memory.c src/vmm.c src/util.c src/filesystem.c src/block_storage.c \
   src/drivers/emmc.c src/console.c src/console_renderer.c src/display_mgr.c \
   src/platform/rpi/program.c src/platform/rpi/interrupts.c src/platform/rpi/cache.c \
-  src/elf64.c src/process.c src/user_memory.c src/dynamic_list.c src/syscall.c src/vfs.c \
+  src/elf64.c src/process.c src/user_memory.c src/dynamic_list.c src/syscall.c src/vfs.c src/file_descriptors.c \
   src/input_subsystem.c src/tty.c src/platform/rpi/pcie.c \
   src/drivers/usb/usb.c src/drivers/usb/xhci.c
 "$objcopy_bin" -O binary "$out/kernel8.elf" "$boot/kernel8.img"
@@ -37,6 +37,8 @@ user_flags=(--target=aarch64-none-elf -mcpu=cortex-a72
             -Wl,-Ttext=0x400000 -Wl,-z,max-page-size=4096)
 "$clang_bin" "${user_flags[@]}" src/programs/hello_world.S -o "$boot/BIN/HELLO.ELF"
 "$clang_bin" "${user_flags[@]}" src/programs/crt0.S src/programs/hello.c -o "$boot/BIN/C_HELLO.ELF"
+python3 src/programs/make_pixels.py "$boot/BIN/PIXELS.RAW" "$out/pixels_image.h"
+"$clang_bin" "${user_flags[@]}" -I "$out" src/programs/crt0.S src/programs/pixels.c -o "$boot/BIN/PIXELS.ELF"
 
 # Keep all firmware from one revision; never package a mismatched ELF/DAT pair.
 manifest="$PWD/src/platform/rpi/firmware.sha256"
@@ -54,8 +56,8 @@ fi
 (cd "$firmware_dir" && sha256sum --check "$manifest")
 while read -r _ file; do cp "$firmware_dir/$file" "$boot/$file"; done < "$manifest"
 cp src/platform/rpi/config.txt "$boot/config.txt"
-printf 'CustomOS Raspberry Pi 4 ARM64\r\nUse fs, ls, cd NAME, cat NAME and exit over UART.\r\nUSB boot keyboards connected before boot are also supported.\r\n' > "$boot/README.TXT"
-printf 'Run HELLO or C_HELLO from the main prompt. You can launch programs while others run.\r\nEsc stops the graphics demo.\r\n' >> "$boot/README.TXT"
+printf 'CustomOS Raspberry Pi 4 ARM64\r\nUse fs for the VFS and fat for the boot volume.\r\nUse ls, cd NAME, cat NAME and exit over UART or a USB keyboard.\r\n' > "$boot/README.TXT"
+printf 'Run HELLO, C_HELLO or PIXELS from the main prompt.\r\nEsc stops the latest graphics program.\r\n' >> "$boot/README.TXT"
 python3 -B - "$boot" "$out/customos-rpi4.img" <<'PY'
 import sys
 from pathlib import Path

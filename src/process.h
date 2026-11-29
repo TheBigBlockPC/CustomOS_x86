@@ -3,6 +3,7 @@
 #include "paging.h"
 #include "interrupts/interrupts.h"
 #include "dynamic_list.h"
+#include "file_descriptors.h"
 
 #define SCHEDULER_VECTOR 0x81
 
@@ -35,6 +36,7 @@ typedef struct process {
     dynamic_list_t segment_allocations;
     dynamic_list_t heap_allocations;
     uint64_t heap_base;
+    file_descriptors_t files;
 
     // Termination
     int64_t exit_code;
@@ -54,6 +56,7 @@ exception_frame_t* scheduler_switch(
     exception_frame_t* frame);
 bool scheduler_requested(void);
 void scheduler_request(void);
+void scheduler_pause_kernel(bool paused);
 void process_make_ready(process_t* process);
 void process_init_context(
     process_t* process,

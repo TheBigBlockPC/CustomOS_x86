@@ -33,6 +33,7 @@ void mmu_map_hhdm_range(uint64_t address, uint64_t length, uint64_t flags);
 void set_mmu(void);
 int get_mmu_active(void);
 bool virt_to_phys(uint64_t va, uint64_t *pa);
+bool mmu_user_access(uint64_t va, bool write);
 void mmu_unmap_4k(uint64_t virtual_addr);
 void prefill_PML4();
 page_table_t* mmu_get_default_address_space();

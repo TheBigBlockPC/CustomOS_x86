@@ -49,6 +49,7 @@ clang "${flags[@]}" \
   src/dynamic_list.c \
   src/process.c \
   src/user_memory.c \
+  src/file_descriptors.c \
   src/vfs.c \
   src/elf64.c \
   src/display_mgr.c  \
@@ -64,7 +65,7 @@ clang --target=x86_64-unknown-linux-gnu -DSYS_EXIT=3 \
   -fuse-ld=lld -nostdlib -static -Wl,-e,_start -Wl,-Ttext=0x400000 \
   src/programs/hello_world.S -o test_env/BIN/HELLO.elf
 
-clang --target=x86_64-unknown-linux-gnu \
+user_flags=(--target=x86_64-unknown-linux-gnu \
     -ffreestanding \
     -fno-stack-protector \
     -fno-pic \
@@ -74,7 +75,8 @@ clang --target=x86_64-unknown-linux-gnu \
     -static \
     -fuse-ld=lld \
     -Wl,-e,_start \
-    -Wl,-Ttext=0x400000 \
-    src/programs/crt0.S src/programs/hello.c \
-    -o test_env/BIN/C_HELLO.elf
+    -Wl,-Ttext=0x400000)
+clang "${user_flags[@]}" src/programs/crt0.S src/programs/hello.c -o test_env/BIN/C_HELLO.elf
+python3 src/programs/make_pixels.py test_env/BIN/PIXELS.RAW build/pixels-x86/pixels_image.h
+clang "${user_flags[@]}" -I build/pixels-x86 src/programs/crt0.S src/programs/pixels.c -o test_env/BIN/PIXELS.elf
 cp bootx64.efi kernel.exe test_env/EFI/BOOT/

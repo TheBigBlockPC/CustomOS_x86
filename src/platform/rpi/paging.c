@@ -157,7 +157,7 @@ void set_mmu(void)
 
 void prefill_PML4(void) { }
 
-bool rpi_user_translate(uint64_t va, bool write, uint64_t* pa)
+bool mmu_user_access(uint64_t va, bool write)
 {
     if (!va || va >= 0x800000000000ULL) return false;
     page_table_t* current = low_root;
@@ -167,7 +167,6 @@ bool rpi_user_translate(uint64_t va, bool write, uint64_t* pa)
         if (shift == 12) {
             if ((entry & 3) != 3 || !(entry & (1ULL << 6)) ||
                 (write && (entry & (1ULL << 7)))) return false;
-            *pa = (entry & ADDR_MASK) | (va & 4095);
             return true;
         }
         if ((entry & 3) != 3) return false; /* intermediate: must be a table */

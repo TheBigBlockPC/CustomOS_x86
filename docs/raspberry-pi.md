@@ -16,10 +16,12 @@ before powering on. The console also mirrors to 3.3 V UART at 115200 baud, 8N1,
 on GPIO14/TXD (pin 8), GPIO15/RXD (pin 10), and ground (pin 6). The firmware
 configuration reserves PL011 for UART by disabling Bluetooth. [Raspberry Pi boot configuration](https://www.raspberrypi.com/documentation/computers/config_txt.html)
 
-At the prompt, enter `fs`, then `ls`, `cd`, `cat README`, or `exit`. Use
-uppercase file and directory names. Enter `HELLO` to run the assembly demo
-or `C_HELLO` for the graphics demo. The shell accepts new commands while
-programs are running. Esc closes the most recently launched graphics program.
+At the prompt, enter `fs` to browse the VFS or `fat` to inspect the SD card's
+boot files. Inside `fat`, use `cat README` to read the boot-volume notes.
+Enter `HELLO` for the assembly demo, `C_HELLO` for the graphics demo, or
+`PIXELS` to draw a file through the VFS. The shell accepts new commands
+while programs are running. Esc closes the most recently launched graphics
+program. [VFS guide](vfs.md)
 
 ## Kernel and drivers
 

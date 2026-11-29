@@ -223,6 +223,7 @@ efi_status_t efi_main(efi_handle_t handle, efi_system_table_t* system)
     boot_info.framebuffer_stride = mode->PixelsPerScanLine;
     boot_info.framebuffer_height = mode->VerticalResolution;
     boot_info.framebuffer_width = mode->HorizontalResolution;
+    boot_info.framebuffer_red_low = mode->PixelFormat == PixelRedGreenBlueReserved8BitPerColor;
     memory_zero(boot_info.framebuffer, boot_info.framebuffer_size);
     dp_set_FB(boot_info.framebuffer, boot_info.framebuffer_stride, boot_info.framebuffer_height, boot_info.framebuffer_width);
     con_clear();

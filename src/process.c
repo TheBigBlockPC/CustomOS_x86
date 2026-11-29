@@ -10,6 +10,7 @@
 #include "user_memory.h"
 
 static volatile bool reschedule_requested = false;
+static volatile bool kernel_paused;
 static bool sched_initialized = false;
 static process_t* current_process = 0;
 void scheduler_request(void)
@@ -20,6 +21,11 @@ void scheduler_request(void)
 bool scheduler_requested(void)
 {
     return reschedule_requested;
+}
+
+void scheduler_pause_kernel(bool paused)
+{
+    kernel_paused = paused;
 }
 
 static process_t* scheduler_get_next(void)
@@ -45,6 +51,7 @@ exception_frame_t* scheduler_switch(
 {
     if(!sched_initialized) return frame;
     if(!current_process) panic("");
+    if (kernel_paused && !current_process->pid) return frame;
     reschedule_requested = false;
     current_process->context = frame;
     if(
@@ -201,6 +208,7 @@ void process_create_user_stack(process_t* process){
 }
 
 void process_destroy(process_t* process){
+    fd_close_all(&process->files);
     if(process->prev){
         process->prev->next = process->next;
         process->next->prev = process->prev;

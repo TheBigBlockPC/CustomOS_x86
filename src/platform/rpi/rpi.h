@@ -23,7 +23,6 @@ void rpi_uart_write(char c);
 void rpi_program_init(void);
 void rpi_program_poll(void);
 void rpi_program_graphics(void);
-bool rpi_user_translate(uint64_t va, bool write, uint64_t* pa);
 void rpi_enable_caches(void);
 void rpi_sync_code(void* address, uint64_t length);
 void rpi_dma_map(uint64_t physical);
