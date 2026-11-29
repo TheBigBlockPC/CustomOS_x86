@@ -169,7 +169,7 @@ static uint64_t parse_madt(uint32_t* flags) {
             apic->base = (volatile uint8_t*)mem_phys_to_virt((uint64_t)info->address);
             apic->gsi_base = info->gsi_base;
 
-            mmu_identity_map_range(info->address, 4096,
+            mmu_map_hhdm_range(info->address, 4096,
                                    PAGE_RW | PAGE_NX | PAGE_UC);
             uint32_t version = ioapic_read(apic, IOAPIC_VERSION);
             apic->count = ((version >> 16) & 0xFF) + 1;
@@ -212,7 +212,7 @@ static void lapic_init(uint64_t address) {
         uint64_t base = msr & APIC_BASE_MASK;
         if (!base || base != address)
             panic("LAPIC address mismatch");
-        mmu_identity_map_range(base, 4096, PAGE_RW | PAGE_NX | PAGE_UC);
+        mmu_map_hhdm_range(base, 4096, PAGE_RW | PAGE_NX | PAGE_UC);
         lapic_base = (volatile uint8_t*)mem_phys_to_virt(base);
     }
 

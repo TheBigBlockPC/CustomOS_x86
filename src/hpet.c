@@ -101,7 +101,7 @@ void hpet_init(void) {
         table->register_bit_offset != 0 || !table->address || (table->address & 7))
         panic("HPET: invalid MMIO table");
 
-    mmu_identity_map_range(table->address, 4096, PAGE_NX | PAGE_RW | PAGE_UC);
+    mmu_map_hhdm_range(table->address, 4096, PAGE_NX | PAGE_RW | PAGE_UC);
     hpet_base = (volatile uint8_t*)mem_phys_to_virt(table->address);
     uint64_t caps = hpet_read(HPET_CAPABILITIES);
     uint32_t period_fs = caps >> 32;

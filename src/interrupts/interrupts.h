@@ -5,6 +5,14 @@
 
 typedef void (*isr_t)(void);
 
+#ifdef PLATFORM_RPI
+/* Stack layout shared with the AArch64 exception vectors. */
+typedef struct {
+    uint64_t x[31];
+    uint64_t sp_el0, pc, pstate, fpcr, fpsr, tpidr_el0;
+    _Alignas(16) uint64_t q[32];
+} exception_frame_t;
+#else
 /* FXSAVE64 format: x87/MMX and XMM0-15. AVX/XSAVE state is not enabled by
  * this kernel. NULL when CR0.EM/TS or CR4.OSFXSR prevents a safe snapshot. */
 typedef struct {
@@ -31,6 +39,7 @@ typedef struct {
     uint64_t vector, error_code;
     uint64_t rip, cs, rflags, rsp, ss;
 } exception_frame_t;
+#endif
 
 typedef void (*exception_handler_t)(exception_frame_t* frame);
 

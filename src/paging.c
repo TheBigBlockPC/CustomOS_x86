@@ -142,21 +142,28 @@ void mmu_map_2m(uint64_t virtual_addr, uint64_t physical_addr, uint64_t flags)
     flush_page(virtual_addr);
 }
 
-void identitymap_4k(uint64_t address, uint64_t flags) { mmu_map_4k(address+HHDM_BASE, address, flags); }
-void identitymap_2m(uint64_t address, uint64_t flags) { mmu_map_2m(address+HHDM_BASE, address, flags); }
+void mmu_map_hhdm_4k(uint64_t address, uint64_t flags)
+{
+    if (address >= HHDM_SIZE) panic("MMU: physical address outside HHDM");
+    mmu_map_4k(address + HHDM_BASE, address, flags);
+}
+void mmu_map_hhdm_2m(uint64_t address, uint64_t flags)
+{
+    if (address >= HHDM_SIZE) panic("MMU: physical address outside HHDM");
+    mmu_map_2m(address + HHDM_BASE, address, flags);
+}
 
-void mmu_identity_map_range(uint64_t address, uint64_t length, uint64_t flags)
+void mmu_map_hhdm_range(uint64_t address, uint64_t length, uint64_t flags)
 {
     if (!length) return;
-    if (length - 1 > ~address) panic("MMU: mapping range overflow");
+    if (address >= HHDM_SIZE || length > HHDM_SIZE - address)
+        panic("MMU: physical range outside HHDM");
     uint64_t last = (address + length - 1) & ~(PAGE_SIZE_4K - 1);
     uint64_t page = address & ~(PAGE_SIZE_4K - 1);
-    validate_mapping(page, page, PAGE_SIZE_4K, flags);
-    validate_mapping(last, last, PAGE_SIZE_4K, flags);
-    if (page <= 0x00007fffffffffffULL && last > 0x00007fffffffffffULL)
-        panic("MMU: range crosses the canonical address hole");
+    validate_mapping(HHDM_BASE + page, page, PAGE_SIZE_4K, flags);
+    validate_mapping(HHDM_BASE + last, last, PAGE_SIZE_4K, flags);
     for (;;) {
-        identitymap_4k(page, flags);
+        mmu_map_4k(HHDM_BASE + page, page, flags);
         if (page == last) break;
         page += PAGE_SIZE_4K;
     }
@@ -292,20 +299,24 @@ page_table_t* mmu_create_address_space(void)
 }
 
 void mmu_destroy_adress_spece(page_table_t* PML4_ptr){
+    if (PML4_ptr == &PML4) panic("MMU: cannot destroy kernel address space");
+    uint64_t root_phys;
+    if (!virt_to_phys((uint64_t)PML4_ptr, &root_phys))
+        panic("MMU: unmapped address space");
     if(active_PML4 == PML4_ptr){
         mmu_set_address_space(&PML4);
     }
     for(int pml4_idx = 0;pml4_idx<256;pml4_idx++){
-        uint64_t entry_pml4 = active_PML4->entries[pml4_idx];
+        uint64_t entry_pml4 = PML4_ptr->entries[pml4_idx];
         if(entry_pml4 == 0) continue;
         page_table_t* PDP = mem_phys_to_virt(entry_pml4 & PAGE_TABLE_ADDR_MASK);
         
         for(int pdp_idx = 0;pdp_idx<512;pdp_idx++){
             uint64_t entry_pdp = PDP->entries[pdp_idx];
-            if(entry_pdp == 0) continue;
+            if (!(entry_pdp & PAGE_PRESENT) || (entry_pdp & PAGE_HUGE)) continue;
             page_table_t* PD = mem_phys_to_virt(entry_pdp & PAGE_TABLE_ADDR_MASK);
             for(int pd_idx = 0;pd_idx<512;pd_idx++){
-                uint64_t entry_pd = active_PML4->entries[pd_idx];
+                uint64_t entry_pd = PD->entries[pd_idx];
                 if(entry_pd == 0) continue;
                 if(entry_pd & PAGE_HUGE) continue;
                 uint64_t pt_addr = entry_pd & PAGE_TABLE_ADDR_MASK;
@@ -315,7 +326,5 @@ void mmu_destroy_adress_spece(page_table_t* PML4_ptr){
         }
         mem_free_page(entry_pml4 & PAGE_TABLE_ADDR_MASK);
     }
-    uint64_t phys;
-    virt_to_phys((uint64_t)active_PML4,&phys);
-    mem_free_page(phys);
+    mem_free_page(root_phys);
 }

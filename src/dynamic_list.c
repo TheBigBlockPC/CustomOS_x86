@@ -67,9 +67,9 @@ void list_insert_element(dynamic_list_t* list,uint64_t index, void* element){
         list->data = vm_realloc(list->data,list->capacity * list->element_size);
     }
 
-    for(int i=list->count-1;i>=index;i--){
-        void* src = list->data + i * list->element_size;
-        void* dest = list->data + (i+1) * list->element_size;
+    for(uint64_t i=list->count;i>index;i--){
+        void* src = list->data + (i-1) * list->element_size;
+        void* dest = list->data + i * list->element_size;
         memory_copy(dest,src,list->element_size);
     }
     memory_copy(
@@ -77,6 +77,7 @@ void list_insert_element(dynamic_list_t* list,uint64_t index, void* element){
         element,
         list->element_size
     );
+    list->count++;
 }
 
 void list_destroy(dynamic_list_t* list){

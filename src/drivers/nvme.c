@@ -338,7 +338,7 @@ static int nvme_init(nvme_controller_t* c, uint64_t bar)
 
     uint32_t stride = 4u << ((c->cap >> 32) & 0xfu);
     for (uint32_t index = 0; index <= 2 * NVME_IO_QUEUE_ID + 1; index++)
-        mmu_identity_map_range(bar + 0x1000 + (uint64_t)index * stride, 4,
+        mmu_map_hhdm_range(bar + 0x1000 + (uint64_t)index * stride, 4,
                                PAGE_RW | PAGE_NX | PAGE_PCD | PAGE_PWT);
     nvme_setup_queue(&c->admin, c->admin_sq_page, c->admin_cq_page,
                      admin_depth, bar + 0x1000, stride, 0);

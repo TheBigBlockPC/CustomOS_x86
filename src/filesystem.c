@@ -1,7 +1,7 @@
 #include "types.h"
 #include "console.h"
 #include "util.h"
-#include "drivers/sata.h"
+#include "block_storage.h"
 #include "filesystem.h"
 #include "panic.h"
 #include "vmm.h"
@@ -249,10 +249,16 @@ void fs_cat(uint64_t cluster, char *name){
 }
 
 void fs_exec(int64_t cluster, char *name){
+    FS_fd_t desc = get_directory_desc(&metadata,cluster,name);
+#ifdef PLATFORM_RPI
+    if (!desc.target_cluser || !desc.file_size || desc.file_size > 32 * 1024 * 1024) {
+        con_write("Program missing or invalid size\n", 0x04);
+        return;
+    }
+#endif
     con_write("reading: ",0x07);
     con_write(name,0x07);
     con_write("\n",0x07);
-    FS_fd_t desc = get_directory_desc(&metadata,cluster,name);
     con_write("reading data\n",0x07);
     char* data = vm_alloc(desc.file_size+1,VM_NULL,VM_FLAGS_DEFAULT);
     read_file(&metadata,desc.target_cluser,data,desc.file_size);

@@ -1,3 +1,4 @@
+#ifndef PLATFORM_RPI
 #include "types.h"
 #include "acpi.h"
 #include "console.h"
@@ -29,7 +30,7 @@ static volatile uint8_t* pcie_config(uint32_t range, uint8_t bus,
     mcfg_entry_t* entry = &mcfg_entries[range];
     uint64_t address = entry->base + ((uint64_t)(bus - entry->first_bus) << 20)
                      + ((uint64_t)device << 15) + ((uint64_t)function << 12);
-    mmu_identity_map_range(address, PAGE_SIZE_4K, MMIO_FLAGS);
+    mmu_map_hhdm_range(address, PAGE_SIZE_4K, MMIO_FLAGS);
     return (volatile uint8_t*)mem_phys_to_virt(address);
 }
 
@@ -89,6 +90,10 @@ uint64_t pcie_get_device_bar(uint32_t id, uint8_t bar)
     *command |= 6; /* Memory space and bus mastering for AHCI/NVMe DMA. */
     /* Map the register header. Drivers map their remaining register aperture
      * explicitly; NVMe doorbell spacing is controller dependent. */
-    mmu_identity_map_range(address, PAGE_SIZE_4K, MMIO_FLAGS);
+    mmu_map_hhdm_range(address, PAGE_SIZE_4K, MMIO_FLAGS);
     return address;
 }
+
+uint64_t pcie_dma_address(uint64_t physical) { return physical; }
+uint64_t pcie_dma_to_phys(uint64_t address) { return address; }
+#endif

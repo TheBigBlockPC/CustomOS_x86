@@ -11,6 +11,9 @@ static int checks;
 static uint8_t pages[256][4096] __attribute__((aligned(4096)));
 static bool used[256];
 static uint64_t now;
+static uint64_t dma_offset;
+uint64_t pcie_dma_address(uint64_t p) { return p + dma_offset; }
+uint64_t pcie_dma_to_phys(uint64_t p) { return p - dma_offset; }
 void* mem_phys_to_virt(uint64_t p) { return (void*)p; }
 uint64_t mem_alloc_page(void) {
     for (unsigned i = 0; i < 256; i++) if (!used[i]) {
@@ -26,7 +29,7 @@ void mem_free_page(uint64_t p) {
 }
 uint64_t hpet_millis(void) { return now++; }
 void con_write(char* p, uint8_t c) { (void)p; (void)c; }
-void mmu_identity_map_range(uint64_t p, uint64_t n, uint64_t f) { (void)p; (void)n; (void)f; }
+void mmu_map_hhdm_range(uint64_t p, uint64_t n, uint64_t f) { (void)p; (void)n; (void)f; }
 uint32_t pcie_find_device(uint8_t c, uint8_t s, uint8_t p, uint32_t a)
 { (void)c; (void)s; (void)p; (void)a; return PCIE_NO_DEVICE; }
 uint64_t pcie_get_device_bar(uint32_t id, uint8_t b) { (void)id; (void)b; return 0; }
@@ -49,7 +52,7 @@ static void event_at(xhci_controller_t* hc, unsigned ahead, uint64_t pointer,
                       uint32_t status, uint32_t control) {
     unsigned index = hc->event_index + ahead;
     xhci_trb_t* entries = mem_phys_to_virt(hc->event_page);
-    entries[index % RING_ENTRIES] = (xhci_trb_t){pointer, status,
+    entries[index % RING_ENTRIES] = (xhci_trb_t){pcie_dma_address(pointer), status,
         control | (hc->event_cycle ^ (index >= RING_ENTRIES))};
 }
 
@@ -163,6 +166,29 @@ int main(void) {
     other->depth = 5;
     CHECK(!xhci_open_hub_port(other, 1, 1));
     CHECK(!xhci_configure_hub(other, 4, 0));
+    /* A PCI host may translate DMA even when CPU mappings use the HHDM.
+     * Events contain bus pointers, while allocation/free and matching use PA. */
+    dma_offset = 0xc0000000;
+    xhci_controller_t translated_host;
+    setup(&translated_host, 64);
+    CHECK(translated_host.commands.entries[RING_ENTRIES - 1].parameter ==
+          translated_host.commands.physical + dma_offset);
+    xhci_device_t* translated_key = root(&translated_host, 1, 1);
+    CHECK(((uint64_t*)mem_phys_to_virt(translated_host.dcbaa))[1] ==
+          translated_key->output_context + dma_offset);
+    uint32_t* ep = xhci_input(translated_key, 2);
+    CHECK(((uint64_t)ep[3] << 32 | (ep[2] & ~15u)) ==
+          translated_key->control_ring.physical + dma_offset);
+    command_completion(&translated_host, 0, 1, 1);
+    CHECK(xhci_keyboard_endpoint(translated_key, 0x81, 8, 10));
+    CHECK(translated_key->keyboard_ring.entries[0].parameter ==
+          translated_key->keyboard_data + dma_offset);
+    ((uint8_t*)mem_phys_to_virt(translated_key->keyboard_data))[2] = 4;
+    event_at(&translated_host, 0, translated_key->keyboard_trb, 1u << 24,
+             TRB_TYPE(32) | (1u << 24) | (3u << 16));
+    CHECK(xhci_keyboard_poll(translated_key, report) && report[2] == 4);
+    xhci_write_address(&translated_host, (volatile uint8_t*)registers, 0, 0x01000008);
+    CHECK(registers[0] == 0xc1000008 && registers[1] == 0);
     printf("PASS: %d xHCI topology, TT, controller isolation, and event dispatch checks\n", checks);
     return 0;
 }

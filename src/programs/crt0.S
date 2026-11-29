@@ -1,3 +1,13 @@
+#ifdef __aarch64__
+.section .text
+.global _start
+_start:
+    mov x29, xzr
+    bl main
+    mov x8, #3
+    svc #0
+    brk #0
+#else
 .intel_syntax noprefix
 
 .section .text
@@ -21,3 +31,4 @@ loop:
     jmp loop
     # SYS_EXIT should never return
     ud2
+#endif

@@ -9,10 +9,11 @@ USB2 companion function; SuperSpeed endpoints are not enumerated. An xHCI contro
 can operate an ordinary low/full/high-speed USB keyboard; the keyboard itself
 does not need to be a USB 3 device.
 
-The existing `usb_init()` call in `kernel.c` runs after PCI and HPET initialization.
-The existing Linux build already lists `usb.c` and `xhci.c`. This implementation
-keeps the existing kernel and input subsystem interfaces unchanged. This
-extension is confined to `src/drivers/usb/`; no build or kernel edits are needed.
+`usb_init()` runs after PCI and the platform clock are initialized. Both x86
+and Pi builds include `usb.c` and `xhci.c`. On Pi 4B, the platform PCIe code
+initializes the wired VL805 endpoint and asks VideoCore to load its firmware
+after reset. The input subsystem polls USB alongside PS/2 on x86 and UART on Pi.
+Pi setup and validation are documented in [docs/raspberry-pi.md](../../../docs/raspberry-pi.md).
 
 ## How it works
 
@@ -24,7 +25,10 @@ extension is confined to `src/drivers/usb/`; no build or kernel edits are needed
    An event ring receives completions written by the controller. The device
    context base address array (DCBAA) points to each addressed device's context,
    which describes its endpoints. Each host owns its rings, slot table and DMA limits;
-   each device owns its contexts and transfer buffers. Scratchpad buffers are
+   each device owns its contexts and transfer buffers. CPU physical addresses
+   are translated through the PCI host's DMA API before publishing them to the
+   controller; completion pointers are translated back before matching them.
+   ARM uses system barriers with the Pi's noncacheable DMA RAM. Scratchpad buffers are
    allocated when required.
    Ring entries are 16-byte Transfer Request Blocks (TRBs). Cycle bits distinguish
    new entries after a wrap; barriers publish descriptors before doorbells.

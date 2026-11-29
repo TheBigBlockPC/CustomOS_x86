@@ -30,6 +30,17 @@ void memory_copy(void* dst, const void* src, uint64_t size)
 void framebuffer_copy(void* dst, const void* src,
                       uint64_t size)
 {
+#ifdef PLATFORM_RPI
+    /* Framebuffer and back buffer are aligned. Use wide stores to the
+     * noncacheable scanout, with a tail for an odd pixel count. */
+    typedef uint64_t framebuffer_word __attribute__((may_alias));
+    volatile framebuffer_word* out = dst;
+    const framebuffer_word* in = src;
+    uint64_t words = size / sizeof(*out);
+    for (uint64_t i = 0; i < words; i++) out[i] = in[i];
+    memory_copy((void*)(out + words), in + words, size % sizeof(*out));
+    __asm__ volatile("dsb st" ::: "memory");
+#else
     uint64_t count = size / 4;
 
     __asm__ volatile(
@@ -41,6 +52,7 @@ void framebuffer_copy(void* dst, const void* src,
     );
 
     __asm__ volatile("sfence" ::: "memory");
+#endif
 }
 
 void str_copy(char* dest, char* src, bool add_null){

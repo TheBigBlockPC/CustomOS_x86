@@ -9,7 +9,7 @@
 #include "process.h"
 #include "user_memory.h"
 
-static bool reschedule_requested = false;
+static volatile bool reschedule_requested = false;
 static bool sched_initialized = false;
 static process_t* current_process = 0;
 void scheduler_request(void)
@@ -45,6 +45,7 @@ exception_frame_t* scheduler_switch(
 {
     if(!sched_initialized) return frame;
     if(!current_process) panic("");
+    reschedule_requested = false;
     current_process->context = frame;
     if(
         current_process->state != PROCESS_TERMINATED &&
@@ -52,16 +53,21 @@ exception_frame_t* scheduler_switch(
     ) current_process->state = PROCESS_READY;
 
     process_t* next = scheduler_get_next();
+    if (!next) panic("Scheduler: no runnable process");
 
     current_process = next;
     next->state = PROCESS_RUNNING;
+    if (next->context == frame)
+        return frame;
 
     mmu_set_address_space(next->pml4);
 
+#ifndef PLATFORM_RPI
     tss_get_pointer()->rsp0 =
         next->kernel_stack_top;
 
     syscall_set_stack(next->kernel_stack_top);
+#endif
     return next->context;
 }
 
@@ -82,8 +88,10 @@ void process_init(void)
 
     kernel_process.kernel_stack = 0;
 
+#ifndef PLATFORM_RPI
     kernel_process.kernel_stack_top =
         tss_get_pointer()->rsp0;
+#endif
 
     kernel_process.context = 0;
 
@@ -141,6 +149,11 @@ void process_init_context(
 
     memory_zero(frame, sizeof(exception_frame_t));
 
+#ifdef PLATFORM_RPI
+    frame->pc = entry;
+    frame->sp_el0 = user_stack_top;
+    frame->pstate = 0x340; /* EL0t, IRQ unmasked. */
+#else
     frame->rip = entry;
     frame->rsp = user_stack_top;
 
@@ -149,6 +162,7 @@ void process_init_context(
 
     frame->rflags = 0x202;
 
+#endif
     process->context = frame;
 }
 
@@ -200,7 +214,7 @@ void process_destroy(process_t* process){
     }
     um_heap_dealloc(process);
     dealloc_segments(process);
-    list_destroy(&process->segment_allocations);
+    list_destroy(&process->heap_allocations);
     if(process->pml4){
         mmu_destroy_adress_spece(process->pml4);
     }

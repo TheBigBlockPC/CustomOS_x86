@@ -39,15 +39,17 @@ clang "${flags[@]}" \
   src/pcie.c \
   src/drivers/nvme.c \
   src/drivers/sata.c \
+  src/block_storage.c \
   src/filesystem.c \
   src/vmm.c \
   src/hpet.c \
   src/syscall.c \
   src/tss.c \
-  src/usermode.c \
-  src/user_enter.S \
   src/syscall_entry.S \
-  src/user_pgrgram.S \
+  src/dynamic_list.c \
+  src/process.c \
+  src/user_memory.c \
+  src/vfs.c \
   src/elf64.c \
   src/display_mgr.c  \
   src/interrupts/apic.c \
@@ -70,7 +72,6 @@ clang --target=x86_64-unknown-linux-gnu \
     -mno-red-zone \
     -nostdlib \
     -static \
-    -no-pie \
     -fuse-ld=lld \
     -Wl,-e,_start \
     -Wl,-Ttext=0x400000 \

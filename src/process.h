@@ -39,6 +39,9 @@ typedef struct process {
     // Termination
     int64_t exit_code;
     exception_frame_t* context;
+#ifdef PLATFORM_RPI
+    bool uses_graphics;
+#endif
 
     // Process list
     struct process* next;

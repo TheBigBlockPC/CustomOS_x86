@@ -135,11 +135,15 @@ int main(void)
     EXPECT_PANIC(mmu_map_4k(0x0000800000000000ULL, 0x200000, 0));
     EXPECT_PANIC(mmu_map_4k(virt, 1ULL << 60, 0));
     EXPECT_PANIC(mmu_map_4k(virt, 0x200000, PAGE_PS));
-    EXPECT_PANIC(mmu_identity_map_range(~0ULL - 5, 20, 0));
-    mmu_identity_map_range(0x600fff, 2, PAGE_NX);
-    CHECK(leaf(0x600000, &huge) & PAGE_NX);
-    CHECK(leaf(0x601000, &huge) & PAGE_NX);
-    CHECK(!(leaf(0x602000, &huge) & PAGE_PRESENT));
+    EXPECT_PANIC(mmu_map_hhdm_range(~0ULL - 5, 20, 0));
+    mmu_map_hhdm_range(0x600fff, 2, PAGE_NX);
+    CHECK(leaf(HHDM_BASE + 0x600000, &huge) & PAGE_NX);
+    CHECK(leaf(HHDM_BASE + 0x601000, &huge) & PAGE_NX);
+    CHECK(!(leaf(HHDM_BASE + 0x602000, &huge) & PAGE_PRESENT));
+    CHECK(!(leaf(0x600000, &huge) & PAGE_PRESENT));
+    EXPECT_PANIC(mmu_map_hhdm_range(HHDM_SIZE - 1, 2, 0));
+    EXPECT_PANIC(mmu_map_hhdm_4k(1, 0));
+    EXPECT_PANIC(mmu_map_hhdm_range(0x600000, 4096, PAGE_USER));
     printf("PASS: %d allocator and page-table checks\n", checks);
     return 0;
 }

@@ -9,6 +9,7 @@
 #define SYS_GFX     4
 #define SYS_ALLOC   5
 #define SYS_FREE    6
+#define SYS_YIELD   7
 //#define SYS_PRESENT 5
 
 static inline uint64_t syscall2(
@@ -17,7 +18,13 @@ static inline uint64_t syscall2(
     uint64_t arg1
 ) {
     uint64_t result;
-
+#ifdef __aarch64__
+    register uint64_t x0 asm("x0") = arg0;
+    register uint64_t x1 asm("x1") = arg1;
+    register uint64_t x8 asm("x8") = number;
+    asm volatile("svc #0" : "+r"(x0) : "r"(x1), "r"(x8) : "memory", "cc");
+    result = x0;
+#else
     asm volatile(
         "syscall"
         : "=a"(result)
@@ -26,6 +33,7 @@ static inline uint64_t syscall2(
           "S"(arg1)
         : "rcx", "r11", "memory"
     );
+#endif
 
     return result;
 }
@@ -63,15 +71,16 @@ static inline void sys_gfx(
         0
     );
 }
-static inline void sys_alloc(
+static inline void* sys_alloc(
     uint64_t size
 ) {
-    syscall2(
+    return (void*)syscall2(
         SYS_ALLOC,
         size,
         0
     );
 }
+static inline void sys_yield(void) { syscall2(SYS_YIELD, 0, 0); }
 
 static inline void sys_free(
     void* addr

@@ -9,6 +9,9 @@
 #include "../../util.h"
 #include "../../memory.h"
 #include "xhci.h"
+#ifdef PLATFORM_RPI
+#include "../../platform/rpi/rpi.h"
+#endif
 
 /* Capability registers (relative to BAR0). */
 #define XHCI_CAPLENGTH    0x00
@@ -114,20 +117,27 @@ static void xhci_keyboard_event(xhci_controller_t* hc, const xhci_trb_t* event);
 
 static inline uint32_t xhci_read32(volatile uint8_t* base, uint32_t offset)
 {
-    return *(volatile uint32_t*)(base + offset);
+    uint32_t value = *(volatile uint32_t*)(base + offset);
+#ifdef PLATFORM_RPI
+    platform_dma_barrier();
+#endif
+    return value;
 }
 
 static inline void xhci_write32(volatile uint8_t* base, uint32_t offset,
                                 uint32_t value)
 {
+#ifdef PLATFORM_RPI
+    platform_dma_barrier();
+#endif
     *(volatile uint32_t*)(base + offset) = value;
 }
 
 static void xhci_map_mmio(volatile uint8_t* base, uint64_t offset,
                           uint64_t size)
 {
-    /* PCI BARs in CustomOS are identity mapped, not HHDM RAM pointers. */
-    mmu_identity_map_range((uint64_t)base + offset, size, XHCI_MMIO_FLAGS);
+    /* base is a physical BAR address; register pointers use the HHDM. */
+    mmu_map_hhdm_range((uint64_t)base + offset, size, XHCI_MMIO_FLAGS);
 }
 
 static bool xhci_wait(volatile uint8_t* base, uint32_t offset,
@@ -139,7 +149,7 @@ static bool xhci_wait(volatile uint8_t* base, uint32_t offset,
         if (value == 0xFFFFFFFFU) return false;
         if ((value & mask) == expected) return true;
         if (hpet_millis() - start >= timeout_ms) return false;
-        __asm__ volatile("pause");
+        platform_cpu_relax();
     }
 }
 
@@ -313,7 +323,7 @@ static bool xhci_reset(xhci_controller_t* hc)
     /* Allow at least 1 ms before further register access (Intel quirk).
      * Two millisecond ticks avoid rounding down to less than 1 ms. */
     uint64_t start = hpet_millis();
-    while (hpet_millis() - start < 2) __asm__ volatile("pause");
+    while (hpet_millis() - start < 2) platform_cpu_relax();
 
     if (!xhci_wait(op, XHCI_USBCMD, XHCI_HCRST, 0, 5000)) {
         con_write("xHCI: reset bit did not clear\n", 0x04);
@@ -334,11 +344,12 @@ static bool xhci_reset(xhci_controller_t* hc)
 
 /* Ring ownership is published through the cycle bit, after descriptor/data
  * writes. The fences also keep the compiler from moving DMA accesses. */
-static void xhci_barrier(void) { __sync_synchronize(); }
+static void xhci_barrier(void) { platform_dma_barrier(); }
 
 static void xhci_write_address(xhci_controller_t* hc, volatile uint8_t* base,
                                 uint32_t offset, uint64_t address)
 {
+    address = pcie_dma_address(address);
     xhci_write32(base, offset, (uint32_t)address);
     if (hc->dma64) xhci_write32(base, offset + 4, address >> 32);
 }
@@ -346,11 +357,15 @@ static void xhci_write_address(xhci_controller_t* hc, volatile uint8_t* base,
 static uint64_t xhci_dma_page(xhci_controller_t* hc)
 {
     uint64_t physical = mem_alloc_page();
-    if (!hc->dma64 && physical > 0xFFFFF000ULL) {
+    uint64_t dma = pcie_dma_address(physical);
+    if (dma == UINT64_MAX || (!hc->dma64 && dma > 0xFFFFF000ULL)) {
         mem_free_page(physical);
         con_write("xHCI: DMA page above controller address limit\n", 0x04);
         return 0;
     }
+#ifdef PLATFORM_RPI
+    rpi_dma_map(physical);
+#endif
     return physical;
 }
 
@@ -361,7 +376,7 @@ static bool xhci_ring_init(xhci_controller_t* hc, xhci_ring_t* ring)
     ring->entries = mem_phys_to_virt(ring->physical);
     ring->enqueue = 0;
     ring->cycle = 1;
-    ring->entries[RING_ENTRIES - 1].parameter = ring->physical;
+    ring->entries[RING_ENTRIES - 1].parameter = pcie_dma_address(ring->physical);
     ring->entries[RING_ENTRIES - 1].control = TRB_TYPE(6) | 2U | 1U;
     return true;
 }
@@ -404,6 +419,9 @@ static bool xhci_event(xhci_controller_t* hc, xhci_trb_t* event)
     event->parameter = entry->parameter;
     event->status = entry->status;
     event->control = control;
+    uint32_t type = (control >> 10) & 63U;
+    if (type == 32 || type == 33)
+        event->parameter = pcie_dma_to_phys(event->parameter);
     if (++hc->event_index == RING_ENTRIES) {
         hc->event_index = 0;
         hc->event_cycle ^= 1;
@@ -419,7 +437,8 @@ static bool xhci_command(xhci_controller_t* hc, uint64_t parameter,
                           uint32_t control, uint8_t* slot)
 {
     if (!hc->ready) return false;
-    uint64_t physical = xhci_enqueue(&hc->commands, parameter, 0, control);
+    uint64_t physical = xhci_enqueue(&hc->commands,
+        parameter ? pcie_dma_address(parameter) : 0, 0, control);
     xhci_barrier();
     xhci_write32(hc->doorbell, 0, 0);
     uint64_t start = hpet_millis();
@@ -438,7 +457,7 @@ static bool xhci_command(xhci_controller_t* hc, uint64_t parameter,
         }
         if (xhci_read32(hc->operational, XHCI_USBSTS) & ((1U << 2) | (1U << 12)))
             break;
-        __asm__ volatile("pause");
+        platform_cpu_relax();
     }
     xhci_fail(hc);
     return false;
@@ -459,13 +478,14 @@ static bool xhci_start(xhci_controller_t* hc)
         if (!hc->scratch_array) return false;
         uint64_t* scratch = mem_phys_to_virt(hc->scratch_array);
         for (uint16_t i = 0; i < hc->scratchpad_count; i++) {
-            scratch[i] = xhci_dma_page(hc);
-            if (!scratch[i]) return false;
+            uint64_t physical = xhci_dma_page(hc);
+            if (!physical) return false;
+            scratch[i] = pcie_dma_address(physical);
         }
-        ((uint64_t*)mem_phys_to_virt(hc->dcbaa))[0] = hc->scratch_array;
+        ((uint64_t*)mem_phys_to_virt(hc->dcbaa))[0] = pcie_dma_address(hc->scratch_array);
     }
     uint64_t* erst = mem_phys_to_virt(hc->erst);
-    erst[0] = hc->event_page;
+    erst[0] = pcie_dma_address(hc->event_page);
     erst[1] = RING_ENTRIES; /* Segment size DWORD, followed by a reserved DWORD. */
     hc->event_cycle = 1;
     xhci_map_mmio((volatile uint8_t*)hc->runtime_phys, 0, 0x40);
@@ -523,8 +543,13 @@ bool xhci_close_device(xhci_device_t* dev)
     uint64_t pages[] = {dev->input_context, dev->output_context,
         dev->control_data, dev->control_ring.physical,
         dev->keyboard_data, dev->keyboard_ring.physical};
-    for (uint32_t i = 0; i < sizeof(pages) / sizeof(pages[0]); i++)
-        if (pages[i]) mem_free_page(pages[i]);
+    for (uint32_t i = 0; i < sizeof(pages) / sizeof(pages[0]); i++) {
+        if (!pages[i]) continue;
+#ifdef PLATFORM_RPI
+        rpi_dma_unmap(pages[i]);
+#endif
+        mem_free_page(pages[i]);
+    }
     hc->devices[dev->slot] = 0;
     mem_free_page(dev->allocation);
     return true;
@@ -579,13 +604,14 @@ static xhci_device_t* xhci_address_device(xhci_controller_t* hc,
         (void)xhci_close_device(dev);
         return 0;
     }
-    ((uint64_t*)mem_phys_to_virt(hc->dcbaa))[dev->slot] = dev->output_context;
+    ((uint64_t*)mem_phys_to_virt(hc->dcbaa))[dev->slot] = pcie_dma_address(dev->output_context);
     xhci_input(dev, 0)[1] = 3; /* Add slot context and endpoint zero. */
     xhci_slot_context(dev, 1);
     uint32_t* ep = xhci_input(dev, 2);
     ep[1] = (3U << 1) | (4U << 3) | ((uint32_t)dev->ep0_packet << 16);
-    ep[2] = (uint32_t)dev->control_ring.physical | 1U;
-    ep[3] = dev->control_ring.physical >> 32;
+    uint64_t dequeue = pcie_dma_address(dev->control_ring.physical);
+    ep[2] = (uint32_t)dequeue | 1U;
+    ep[3] = dequeue >> 32;
     ep[4] = 8;
     if (!xhci_command(hc, dev->input_context, TRB_TYPE(11) |
                        ((uint32_t)dev->slot << 24), 0)) {
@@ -608,7 +634,7 @@ xhci_device_t* xhci_open_port(xhci_controller_t* hc, uint8_t port)
     if (!(status & XHCI_PORT_PP)) {
         xhci_write32(hc->operational, offset, preserve | XHCI_PORT_PP);
         uint64_t start = hpet_millis();
-        while (hpet_millis() - start < 20) __asm__ volatile("pause");
+        while (hpet_millis() - start < 20) platform_cpu_relax();
         status = xhci_read32(hc->operational, offset);
         preserve |= XHCI_PORT_PP;
     }
@@ -618,7 +644,7 @@ xhci_device_t* xhci_open_port(xhci_controller_t* hc, uint8_t port)
     uint8_t speed = (status >> 10) & 15U;
     if (speed > 3) return 0; /* Some hosts report speed only after reset. */
     uint64_t start = hpet_millis();
-    while (hpet_millis() - start < 100) __asm__ volatile("pause"); /* Connect debounce. */
+    while (hpet_millis() - start < 100) platform_cpu_relax(); /* Connect debounce. */
     xhci_write32(hc->operational, offset, preserve | (1U << 4));
     if (!xhci_wait(hc->operational, offset,
                     (1U << 4) | XHCI_PORT_PED, XHCI_PORT_PED, 1000)) return 0;
@@ -626,7 +652,7 @@ xhci_device_t* xhci_open_port(xhci_controller_t* hc, uint8_t port)
     if (!(status & XHCI_PORT_CCS)) return 0;
     xhci_write32(hc->operational, offset, preserve | (status & PORT_CHANGE_BITS));
     start = hpet_millis();
-    while (hpet_millis() - start < 10) __asm__ volatile("pause"); /* Reset recovery. */
+    while (hpet_millis() - start < 10) platform_cpu_relax(); /* Reset recovery. */
     speed = (status >> 10) & 15U;
     if (speed < 1 || speed > 3) return 0;
     return xhci_address_device(hc, 0, port, 0, speed);
@@ -692,7 +718,7 @@ int xhci_control(xhci_device_t* dev, uint8_t request_type, uint8_t request, uint
                   TRB_TYPE(2) | (1U << 6) | (transfer_type << 16));
     uint64_t data_trb = 0;
     if (length)
-        data_trb = xhci_enqueue(&dev->control_ring, dev->control_data,
+        data_trb = xhci_enqueue(&dev->control_ring, pcie_dma_address(dev->control_data),
                                  length, TRB_TYPE(3) | TRB_ISP | (input ? 1U << 16 : 0));
     uint64_t status_trb = xhci_enqueue(&dev->control_ring, 0, 0,
         TRB_TYPE(4) | TRB_IOC | ((!length || !input) ? 1U << 16 : 0));
@@ -723,7 +749,7 @@ int xhci_control(xhci_device_t* dev, uint8_t request_type, uint8_t request, uint
                 return (int)actual;
             }
         }
-        __asm__ volatile("pause");
+        platform_cpu_relax();
     }
     xhci_fail(hc);
     return -1;
@@ -733,7 +759,7 @@ static void xhci_keyboard_arm(xhci_device_t* dev)
 {
     xhci_controller_t* hc = dev->host;
     dev->keyboard_trb = xhci_enqueue(&dev->keyboard_ring,
-        dev->keyboard_data, dev->keyboard_packet,
+        pcie_dma_address(dev->keyboard_data), dev->keyboard_packet,
         TRB_TYPE(1) | TRB_IOC | TRB_ISP);
     xhci_barrier();
     xhci_write32(hc->doorbell, (uint32_t)dev->slot * 4,
@@ -765,8 +791,9 @@ bool xhci_keyboard_endpoint(xhci_device_t* dev, uint8_t address,
     uint32_t* ep = xhci_input(dev, dci + 1);
     ep[0] = (uint32_t)exponent << 16;
     ep[1] = (3U << 1) | (7U << 3) | ((uint32_t)packet_size << 16);
-    ep[2] = (uint32_t)dev->keyboard_ring.physical | 1U;
-    ep[3] = dev->keyboard_ring.physical >> 32;
+    uint64_t dequeue = pcie_dma_address(dev->keyboard_ring.physical);
+    ep[2] = (uint32_t)dequeue | 1U;
+    ep[3] = dequeue >> 32;
     ep[4] = packet_size | ((uint32_t)packet_size << 16);
     if (!xhci_command(hc, dev->input_context, TRB_TYPE(12) |
                        ((uint32_t)dev->slot << 24), 0)) return false;

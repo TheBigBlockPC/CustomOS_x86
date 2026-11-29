@@ -6,6 +6,9 @@
 #include "memory.h"
 #include "console.h"
 #include "vmm.h"
+#ifdef PLATFORM_RPI
+#include "platform/rpi/rpi.h"
+#endif
 
 #define UM_HEAP_NULL      0b00000000
 #define UM_HEAP_FREE_PAGE 0b00000001
@@ -34,9 +37,13 @@ void unmap_range(uint64_t base, uint64_t n_bytes){
 }
 
 // segment alloc
-void um_create_segment(process_t* process,uint64_t user_base, void* data, uint64_t size, uint64_t flags, uint64_t padding){
+void um_create_segment(process_t* process,uint64_t user_base, void* data, uint64_t size, uint64_t file_size, uint64_t flags, uint64_t padding){
     void* memory = proc_allocate_kernel(size+padding,user_base,flags);
-    memory_copy(memory+padding,data,size);
+    memory_zero(memory,size+padding);
+    memory_copy(memory+padding,data,file_size);
+#ifdef PLATFORM_RPI
+    if (!(flags & PAGE_NX)) rpi_sync_code(memory, size + padding);
+#endif
     um_alloc_t segment;
     segment.kernel_va = memory;
     segment.user_va = user_base;
@@ -52,6 +59,7 @@ void dealloc_segments(process_t* process){
     }
 }
 void um_init(process_t* process){
+    process->heap_base = 0x10000000ULL;
     process->segment_allocations = create_dynamic_list(sizeof(um_alloc_t));
     process->heap_allocations = create_dynamic_list(sizeof(heap_region_t));
 }
@@ -62,31 +70,14 @@ uint64_t align(uint64_t val){
 }
 
 uint64_t allocate_adress(process_t* process,uint64_t size,bool mmap){
-    size = align(size);
     heap_region_t* heap_allocations = (heap_region_t*)process->heap_allocations.data;
+    uint64_t address = mmap ? MMAP_BASE : process->heap_base;
     for(int i=0;i<process->heap_allocations.count;i++){
-        uint64_t previous_end = process->heap_base;
-        if(i!=0){
-            previous_end = heap_allocations[i-1].user_va + heap_allocations[i-1].size;
-        }
-        if(mmap && (previous_end< MMAP_BASE)){
-            previous_end = MMAP_BASE;
-        }
         uint64_t start = heap_allocations[i].user_va;
-        uint64_t gap = start - previous_end;
-        if(gap >= size){
-            return previous_end;
-        }
+        if(start >= address && start - address >= size) return address;
+        address = get_max(address, start + heap_allocations[i].size);
     }
-    uint64_t end = process->heap_allocations.count - 1;
-    if(end == UINT64_MAX){
-        if(mmap){
-            return MMAP_BASE;
-        }else{
-            return process->heap_base;
-        }
-    }
-    return heap_allocations[end].user_va + heap_allocations[end].size;
+    return address;
 }
 
 void insert(process_t* process,uint64_t addr, uint64_t size, uint8_t flags){
@@ -97,7 +88,7 @@ void insert(process_t* process,uint64_t addr, uint64_t size, uint8_t flags){
         if(i!=0){
             previous_end = heap_allocations[i-1].user_va + heap_allocations[i-1].size;
         }
-        if(addr >= previous_end){
+        if(addr >= previous_end && addr < heap_allocations[i].user_va){
             heap_region_t region;
             region.user_va = addr;
             region.size = size;
@@ -106,6 +97,8 @@ void insert(process_t* process,uint64_t addr, uint64_t size, uint8_t flags){
             return;
         }
     }
+    heap_region_t region = {addr, size, flags};
+    list_push_element(&process->heap_allocations,&region);
 }
 
 uint64_t get_index(process_t* process,uint64_t addr){
@@ -120,7 +113,9 @@ uint64_t get_index(process_t* process,uint64_t addr){
 }
 
 uint64_t um_alloc(process_t* process,uint64_t size){
-    uint64_t n_pages = int_div_round_up(size,PAGE_SIZE_4K);
+    if (!size || size > UINT64_MAX - (PAGE_SIZE_4K - 1)) return UINT64_MAX;
+    size = align(size);
+    uint64_t n_pages = size / PAGE_SIZE_4K;
     uint64_t addr = allocate_adress(process,size,false);
     insert(process,addr,size,UM_HEAP_NULL);
     for(int i=0;i<n_pages;i++){
@@ -132,7 +127,9 @@ uint64_t um_alloc(process_t* process,uint64_t size){
 }
 
 uint64_t um_mmap(process_t* process,uint64_t base, uint64_t size, uint64_t mmu_flags){
-    uint64_t n_pages = int_div_round_up(size,PAGE_SIZE_4K);
+    if (!size || size > UINT64_MAX - (PAGE_SIZE_4K - 1)) return UINT64_MAX;
+    size = align(size);
+    uint64_t n_pages = size / PAGE_SIZE_4K;
     uint64_t addr = allocate_adress(process,size,true);
     insert(process,addr,size,UM_HEAP_MMAP_PAGE);
     for(int i=0;i<n_pages;i++){
@@ -149,6 +146,7 @@ void um_free(process_t* process,uint64_t addr){
     heap_region_t* heap_allocations = (heap_region_t*)process->heap_allocations.data;
     
     uint64_t index = get_index(process,addr);
+    if (index == UINT64_MAX) return;
     uint64_t size = heap_allocations[index].size;
     uint8_t flags = heap_allocations[index].flags;
     list_remove_element(&process->heap_allocations,index);
@@ -158,11 +156,11 @@ void um_free(process_t* process,uint64_t addr){
     for(int i=0;i<n_pages;i++){
         uint64_t phys;
         uint64_t user_va = addr + i * PAGE_SIZE_4K;
-        mmu_unmap_4k(user_va);
         if(!(flags & UM_HEAP_MMAP_PAGE)){
             virt_to_phys(user_va,&phys);
+            mmu_unmap_4k(user_va);
             mem_free_page(phys);
-        }
+        } else mmu_unmap_4k(user_va);
     }
 }
 
@@ -179,11 +177,11 @@ void um_heap_dealloc(process_t* process){
         for(int i=0;i<n_pages;i++){
             uint64_t phys;
             uint64_t user_va = addr + i * PAGE_SIZE_4K;
-            mmu_unmap_4k(user_va);
             if(!(flags & UM_HEAP_MMAP_PAGE)){
                 virt_to_phys(user_va,&phys);
+                mmu_unmap_4k(user_va);
                 mem_free_page(phys);
-            }
+            } else mmu_unmap_4k(user_va);
         }
     }
 }

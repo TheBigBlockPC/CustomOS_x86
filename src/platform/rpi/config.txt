@@ -1,0 +1,11 @@
+[pi4]
+arm_64bit=1
+kernel=kernel8.img
+kernel_address=0x80000
+enable_uart=1
+init_uart_clock=48000000
+dtoverlay=disable-bt
+gpu_mem=64
+disable_overscan=1
+framebuffer_width=640
+framebuffer_height=480

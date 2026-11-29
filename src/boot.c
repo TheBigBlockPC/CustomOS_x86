@@ -32,7 +32,7 @@ void boot_import_memory(const boot_info_t* info)
             mmu_map_4k(KERNEL_BASE + section->offset + offset,
                        info->kernel_physical + section->offset + offset, section->flags);
     }
-    mmu_identity_map_range((uint64_t)info->framebuffer, info->framebuffer_size,
+    mmu_map_hhdm_range((uint64_t)info->framebuffer, info->framebuffer_size,
                            PAGE_RW | PAGE_NX | PAGE_WC);
 }
 

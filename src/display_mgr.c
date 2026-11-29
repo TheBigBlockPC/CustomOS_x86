@@ -28,7 +28,12 @@ void dp_set_FB(uint32_t *fb_base, uint16_t row_stride, uint16_t h, uint16_t w){
 
 #ifdef BUILD_KERNEL
 void setup_double_buffer(){
+#ifdef PLATFORM_RPI
+    /* Whole, owned pages can also be exposed in an EL0 graphics mapping. */
+    back_fb = (uint32_t*)vm_alloc(fb_size,VM_PAGE_ALIGNED,VM_FLAGS_FULL_PAGES);
+#else
     back_fb = (uint32_t*)vm_alloc(fb_size,VM_NULL,VM_FLAGS_DEFAULT);
+#endif
     memory_copy(back_fb,fb,fb_size);
     cr_set_FB(back_fb,stride,height,visible_width);
     double_buffered = true;

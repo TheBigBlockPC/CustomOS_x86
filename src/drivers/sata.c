@@ -1,5 +1,4 @@
 #include "sata.h"
-#include "nvme.h"
 #include "../pcie.h"
 #include "../console.h"
 #include "../util.h"
@@ -48,7 +47,6 @@ static uint8_t data_page[4096] __attribute__((aligned(4096)));
 static volatile sata_port_t* port;
 static uint64_t sector_count;
 static uint32_t sector_size;
-static uint8_t storage_kind; /* 1 = NVMe, 2 = SATA */
 
 static int sata_wait(volatile uint32_t* reg, uint32_t mask, uint32_t value)
 {
@@ -135,6 +133,8 @@ static int sata_setup_port(void)
 
 void sata_driver_init(void)
 {
+    port = 0;
+    sector_count = sector_size = 0;
     uint32_t id = PCIE_NO_DEVICE;
     uint8_t found = 0;
     while ((id = pcie_find_device(1, 6, 1, id)) != PCIE_NO_DEVICE) {
@@ -142,13 +142,14 @@ void sata_driver_init(void)
         con_write("AHCI PCI ID: ", 0x07);
         print_uint64(id);
         con_write("\n", 0x07);
-        sata_hba_t* hba = (sata_hba_t*)pcie_get_device_bar(id, 5);
-        if (!hba) {
+        uint64_t bar = pcie_get_device_bar(id, 5);
+        if (!bar) {
             con_write("AHCI BAR unavailable\n", 0x04);
             continue;
         }
-        mmu_identity_map_range((uint64_t)hba, sizeof(*hba),
+        mmu_map_hhdm_range(bar, sizeof(sata_hba_t),
                                PAGE_RW | PAGE_NX | PAGE_PCD | PAGE_PWT);
+        volatile sata_hba_t* hba = (volatile sata_hba_t*)(HHDM_BASE + bar);
         if (!(hba->cap & (1u << 31)) &&
             (mem_kernel_to_phys(command_list) >> 32 || mem_kernel_to_phys(received_fis) >> 32 ||
              mem_kernel_to_phys(&command_table) >> 32 || mem_kernel_to_phys(data_page) >> 32)) {
@@ -204,29 +205,4 @@ uint8_t* sata_read_block(uint8_t sata_index, uint64_t lba)
         return 0;
     }
     return data_page;
-}
-
-void block_storage_init(void)
-{
-    if (pcie_find_device(1, 8, 2, PCIE_NO_DEVICE) != PCIE_NO_DEVICE) {
-#ifndef DISABLE_NVME
-        nvme_driver_init();
-        if (nvme_read_block(0, 0)) {
-            storage_kind = 1;
-            return;
-        }
-#endif
-        storage_kind = 2;
-    }
-    sata_driver_init();
-    if (sata_read_block(0, 0)) storage_kind = 2;
-    else con_write("No usable storage drive\n", 0x04);
-}
-
-uint8_t* block_storage_read_block(uint8_t drive_index, uint64_t lba)
-{
-    if (drive_index) return 0;
-    if (storage_kind == 1) return nvme_read_block(0, lba);
-    if (storage_kind == 2) return sata_read_block(0, lba);
-    return 0;
 }

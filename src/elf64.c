@@ -85,13 +85,13 @@ bool load_segment(
     uint64_t flags = elf_to_page_flags(ph->flags);
     uint64_t page_aligned_start = start & ~(PAGE_SIZE_4K-1);
 
-    if(page_aligned_start <= last_top){
+    if(page_aligned_start < last_top){
         return false;
     }
-    last_top = (start+size) & ~(PAGE_SIZE_4K-1);
+    last_top = (start+size+PAGE_SIZE_4K-1) & ~(PAGE_SIZE_4K-1);
 
     uint64_t padding = start-page_aligned_start;
-    um_create_segment(process,page_aligned_start,(void*)(data+file_offset),size,flags,padding);
+    um_create_segment(process,page_aligned_start,(void*)(data+file_offset),size,ph->file_size,flags,padding);
     return true;
 }
 
@@ -116,6 +116,9 @@ bool load_program_headers(
         return false;
 
     bool valid_entry = false;
+#ifdef PLATFORM_RPI
+    uint64_t total_memory = 0;
+#endif
 
     for(uint64_t i = 0; i < count; i++) {
         ELF_program_header_t* ph = (ELF_program_header_t*)(data + offset + i*sizeof(ELF_program_header_t));
@@ -137,8 +140,19 @@ bool load_program_headers(
         if(ph->virtual_address < 0x1000 ||
            ph->virtual_address >= user_limit ||
            ph->memory_size >
-               user_limit - ph->virtual_address)
+               user_limit - ph->virtual_address ||
+           (ph->virtual_address < USER_STACK_VA + PAGE_SIZE_4K &&
+            USER_STACK_VA < ph->virtual_address + ph->memory_size))
             return false;
+#ifdef PLATFORM_RPI
+        /* Keep a single ELF from exhausting this port's bounded RAM pool. */
+        uint64_t needed = ph->memory_size + (ph->virtual_address & 4095) + 4095;
+        needed &= ~4095ULL;
+        if (needed > 32 * 1024 * 1024 - total_memory ||
+            (ph->flags & (PF_W | PF_X)) == (PF_W | PF_X))
+            return false;
+        total_memory += needed;
+#endif
         
         if((ph->virtual_address & 0xFFF) !=
            (ph->file_offset & 0xFFF))
@@ -170,6 +184,10 @@ bool load_program_headers(
 
 void parse_ELF(char* data,uint64_t filesize){
     last_top = 0;
+    if (filesize < sizeof(ELF_header_t)) {
+        con_write("ERROR: truncated ELF header\n",0x01);
+        return;
+    }
     ELF_header_t* header = (ELF_header_t*)data;
     if(!byte_comp((char*)(&(header->magic)),"\x7F" "ELF",4)){
         con_write("ERROR: no a ELF\n",0x01);
@@ -179,13 +197,23 @@ void parse_ELF(char* data,uint64_t filesize){
         con_write("ERROR: non 64 bit ELF not supported\n",0x01);
         return;
     }
+    if(header->endian != 1 || header->header_ver != 1 || header->elf_version != 1 ||
+       header->elf_header_size != sizeof(ELF_header_t)) {
+        con_write("ERROR: invalid ELF header\n",0x01);
+        return;
+    }
     if(header->type != 2){
         con_write("ERROR: non executable ELF\n",0x01);
         print_uint64(header->type);
         con_write("\n",0x02);
         return;
     }
-    if(header->isa != 0x3E){
+#ifdef PLATFORM_RPI
+    const uint16_t machine = 183; /* EM_AARCH64 */
+#else
+    const uint16_t machine = 0x3E;
+#endif
+    if(header->isa != machine){
         con_write("ERROR: incompatible instructionset\n",0x01);
         print_uint64(header->isa);
         con_write("\n",0x02);
@@ -226,9 +254,9 @@ void parse_ELF(char* data,uint64_t filesize){
     mmu_set_address_space(process->pml4);
 
     if (!load_program_headers(process, data, filesize, header)) {
-        mmu_set_address_space(previous);
-
         process_destroy(process);
+        mmu_set_address_space(previous);
+        con_write("ERROR: invalid ELF segments\n",0x01);
         return;
     }
 

@@ -1,6 +1,9 @@
 #include "types.h"
 #include "console_renderer.h"
 #include "console.h"
+#ifdef PLATFORM_RPI
+#include "platform/rpi/rpi.h"
+#endif
 
 static terminal_character terminal[TERMINAL_W*TERMINAL_H];
 static int cursor_x;
@@ -87,6 +90,9 @@ void con_clear(){
 
 void con_write(char* string, uint8_t color){
     while(*string){
+#ifdef PLATFORM_RPI
+        rpi_uart_write(*string);
+#endif
         put(*string,color);
         ++string;
     }

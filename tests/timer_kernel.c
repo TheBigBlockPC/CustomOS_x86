@@ -2,6 +2,7 @@
 #include "types.h"
 #include "acpi.h"
 #include "hpet.h"
+#include "memory.h"
 #include "interrupts/apic.h"
 #include "interrupts/lapic_timer.h"
 
@@ -26,7 +27,7 @@ void timer_selftest(void) {
     /* HPET contributes only its counter; every comparator's interrupt and
      * FSB/MSI enable must remain off throughout LAPIC operation. */
     const uint8_t* table = (const uint8_t*)acpi_find_table("HPET");
-    volatile uint8_t* base = (volatile uint8_t*)(*(const uint64_t*)(table + 44));
+    volatile uint8_t* base = mem_phys_to_virt(*(const uint64_t*)(table + 44));
     uint64_t caps = *(volatile uint64_t*)base;
     REQUIRE((*(volatile uint64_t*)(base + 0x10) & 3) == 1);
     for (uint32_t i = 0; i <= ((caps >> 8) & 31); i++)

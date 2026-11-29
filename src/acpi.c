@@ -32,11 +32,11 @@ static bool checksum_ok(const void* ptr, size_t length)
 static acpi_sdt_header_t* map_table(uint64_t address)
 {
     if (!address) panic("ACPI: null table address");
-    mmu_identity_map_range(address, sizeof(acpi_sdt_header_t), PAGE_NX);
+    mmu_map_hhdm_range(address, sizeof(acpi_sdt_header_t), PAGE_NX);
     acpi_sdt_header_t* table = mem_phys_to_virt(address);
     if (table->length < sizeof(*table) || table->length > 0x1000000)
         panic("ACPI: invalid table length");
-    mmu_identity_map_range(address, table->length, PAGE_NX);
+    mmu_map_hhdm_range(address, table->length, PAGE_NX);
     if (!checksum_ok(table, table->length)) panic("ACPI: invalid table checksum");
     return table;
 }
@@ -70,7 +70,7 @@ void print_acpi_sig(void)
 void init_acpi(void)
 {
     if (!rsdp_phys) panic("ACPI: missing RSDP");
-    mmu_identity_map_range(rsdp_phys, sizeof(rsdp_t), PAGE_NX);
+    mmu_map_hhdm_range(rsdp_phys, sizeof(rsdp_t), PAGE_NX);
     rsdp = mem_phys_to_virt(rsdp_phys);
     const char signature[] = "RSD PTR ";
     for (int i = 0; i < 8; i++)
@@ -79,7 +79,7 @@ void init_acpi(void)
     if (rsdp->revision < 2) panic("ACPI: XSDT required");
     if (rsdp->length < sizeof(*rsdp) || rsdp->length > PAGE_SIZE_4K)
         panic("ACPI: invalid RSDP length");
-    mmu_identity_map_range(rsdp_phys, rsdp->length, PAGE_NX);
+    mmu_map_hhdm_range(rsdp_phys, rsdp->length, PAGE_NX);
     if (!checksum_ok(rsdp, rsdp->length)) panic("ACPI: invalid extended checksum");
     xsdt = map_table(rsdp->xsdt_address);
     if (xsdt->signature[0] != 'X' || xsdt->signature[1] != 'S' ||

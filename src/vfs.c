@@ -94,7 +94,7 @@ vfs_node_t* create_ramfs_dir(
 ){
     vfs_ramfs_dir* new_dir = vm_alloc(sizeof(vfs_ramfs_dir),0,VM_FLAGS_DEFAULT);
     str_copy((char*)&new_dir->node.name,(char*)name,true);
-    new_dir->node.ref_count++;
+    new_dir->node.ref_count = 1;
     new_dir->node.flags = flags;
     new_dir->node.ops = &ramfs_dir_ops;
 
@@ -111,13 +111,14 @@ vfs_node_t* ramfs_dir_create(
     uint32_t type = flags & VFS_TYPE_MASK;
     switch (type)
     {
-        case VFS_DIRECTORY:
+        case VFS_DIRECTORY: {
             vfs_node_t* new_dir = create_ramfs_dir(
                 name,
                 flags
             );
-            list_push_element(&dir->node,new_dir);
-            break;
+            list_push_element(&dir->chieldren, &new_dir);
+            return new_dir;
+        }
         default:
             break;
     }

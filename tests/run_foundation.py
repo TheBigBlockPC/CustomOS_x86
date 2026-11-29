@@ -53,6 +53,7 @@ def main():
         (temporary / 'kernel.c').write_text(kernel)
         sources = sorted(p for p in (ROOT / 'src').rglob('*')
                          if p.suffix in ('.c', '.S') and 'programs' not in p.parts
+                         and 'platform' not in p.parts
                          and p.name not in ('kernel.c', 'main.c'))
         tree = temporary / 'test_env'
         shutil.copytree(ROOT / 'test_env', tree)

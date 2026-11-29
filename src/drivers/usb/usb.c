@@ -75,7 +75,7 @@ static bool usb_find_keyboard(const uint8_t* bytes, uint16_t length,
 static void usb_delay(uint64_t milliseconds)
 {
     uint64_t start = hpet_millis();
-    while (hpet_millis() - start < milliseconds) __asm__ volatile("pause");
+    while (hpet_millis() - start < milliseconds) platform_cpu_relax();
 }
 
 /* Hubs use alternate setting zero (single TT, even on multi-TT hardware). */

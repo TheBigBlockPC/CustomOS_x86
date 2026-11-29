@@ -1,6 +1,9 @@
 #include "types.h"
 #include "drivers/keyboard_ps2.h"
 #include "input_subsystem.h"
+#ifdef PLATFORM_RPI
+#include "platform/rpi/rpi.h"
+#endif
 #ifdef BUILD_KERNEL
 #include "drivers/usb/usb.h"
 #endif
@@ -121,6 +124,10 @@ static char usb_key_state[128];
 
 static kb_event key_handler;
 
+#ifdef PLATFORM_RPI
+kb_event get_kb_handler(void) { return key_handler; }
+#endif
+
 void set_kb_handler(kb_event handler){
     key_handler = handler;
 }
@@ -149,7 +156,16 @@ static void input_usb_key(uint8_t scan_code, int down){
 #endif
 
 void poll_events(){
+#ifdef PLATFORM_RPI
+    int c;
+    while ((c = rpi_uart_read()) >= 0) {
+        if (c == '\r') c = '\n';
+        if (c == 127) c = '\b';
+        if (key_handler) key_handler(0, c, 1);
+    }
+#else
     input_scancode(get_key(), false);
+#endif
 #ifdef BUILD_KERNEL
     usb_poll_keyboard(input_usb_key);
 #endif
