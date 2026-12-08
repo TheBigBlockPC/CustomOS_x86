@@ -1,6 +1,13 @@
 #include "types.h"
 #include "util.h"
 #include "console.h"
+#include <stddef.h>
+
+void *memset(void *dest, int value, size_t count)
+{
+    memory_set(dest, (unsigned char)value, count);
+    return dest;
+}
 
 void memory_zero(void* ptr, uint64_t size)
 {

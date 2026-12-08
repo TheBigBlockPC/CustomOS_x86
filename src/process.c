@@ -8,6 +8,10 @@
 #include "vmm.h"
 #include "process.h"
 #include "user_memory.h"
+#include "vfs.h"
+#include "elf64.h"
+#include "memory.h"
+#include "console.h"
 
 static volatile bool reschedule_requested = false;
 static volatile bool kernel_paused;
@@ -228,4 +232,29 @@ void process_destroy(process_t* process){
     }
     list_destroy(&process->segment_allocations);
     vm_free(process);
+}
+
+void process_exec(vfs_node_t* directory, const char* path)
+{
+    vfs_node_t* file = vfs_resolve(directory, path);
+    if (!file) {
+        char executable[VFS_PATH_MAX + 1];
+        uint64_t length = 0;
+        while (path[length] && length < VFS_PATH_MAX - 4) length++;
+        if (!path[length]) {
+            memory_copy(executable, path, length);
+            memory_copy(executable + length, ".ELF", 5);
+            file = vfs_resolve(directory, executable);
+        }
+    }
+    uint64_t size = vfs_getsize(file);
+    if (!file || (file->flags & VFS_TYPE_MASK) != VFS_FILE || !size ||
+        size > 32 * 1024 * 1024 || size / PAGE_SIZE_4K + 32 >= mem_get_free_page_count()) {
+        con_write("Program missing or invalid size\n", 0x04);
+        return;
+    }
+    char* program = vm_alloc(size, 0, VM_FLAGS_DEFAULT);
+    if (vfs_read(file, 0, program, size) == VFS_READ_OK) exec_ELF(program, size);
+    else con_write("Program read failed\n", 0x04);
+    vm_free(program);
 }

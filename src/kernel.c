@@ -31,31 +31,6 @@ static enum shell_mode mode;
 static uint64_t fs_pos;
 static vfs_node_t* working_directory;
 
-static void vfs_exec(vfs_node_t* directory, const char* path)
-{
-    vfs_node_t* file = vfs_resolve(directory, path);
-    if (!file) {
-        char executable[VFS_PATH_MAX + 1];
-        uint64_t length = 0;
-        while (path[length] && length < VFS_PATH_MAX - 4) length++;
-        if (!path[length]) {
-            memory_copy(executable, path, length);
-            memory_copy(executable + length, ".ELF", 5);
-            file = vfs_resolve(directory, executable);
-        }
-    }
-    uint64_t size = vfs_getsize(file);
-    if (!file || (file->flags & VFS_TYPE_MASK) != VFS_FILE || !size ||
-        size > 32 * 1024 * 1024 || size / PAGE_SIZE + 32 >= mem_get_free_page_count()) {
-        con_write("Program missing or invalid size\n", 0x04);
-        return;
-    }
-    char* program = vm_alloc(size, 0, VM_FLAGS_DEFAULT);
-    if (vfs_read(file, 0, program, size) == VFS_READ_OK) parse_ELF(program, size);
-    else con_write("Program read failed\n", 0x04);
-    vm_free(program);
-}
-
 static void vfs_cat(const char* path)
 {
     vfs_node_t* file = vfs_resolve(working_directory, path);
@@ -102,7 +77,7 @@ static void parse_kernel_shell(char* input)
         int c = a/b;
 #endif
     } else {
-        vfs_exec(vfs_lookup(vfs_root(), "BIN"), input);
+        process_exec(vfs_lookup(vfs_root(), "BIN"), input);
     }
 }
 
@@ -143,7 +118,7 @@ static void parse_fs_shell(char* input)
         else vfs_cat(input + 4);
     } else if (str_start_comp(input, "exec ")) {
         if (mode == FAT_SHELL) fs_exec(fs_pos, input + 5);
-        else vfs_exec(working_directory, input + 5);
+        else process_exec(working_directory, input + 5);
     } else {
         con_write("FS: invalid command", 0x04);
     }

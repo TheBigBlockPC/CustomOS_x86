@@ -284,7 +284,7 @@ void fs_exec(uint64_t cluster, const char* name)
         return;
     }
     char* data = vm_alloc(entry.size, 0, VM_FLAGS_DEFAULT);
-    if (fat_read_at(entry.cluster, 0, data, entry.size)) parse_ELF(data, entry.size);
+    if (fat_read_at(entry.cluster, 0, data, entry.size)) exec_ELF(data, entry.size);
     else con_write("FAT program read failed\n", 0x04);
     vm_free(data);
 }

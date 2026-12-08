@@ -18,6 +18,7 @@
 #define SYS_ALLOC   5
 #define SYS_FREE    6
 #define SYS_YIELD   7
+#define SYS_EXEC    15
 //#define SYS_PRESENT 5
 
 #define SYSCALL_STACK_SIZE (16 * 1024)
@@ -231,6 +232,13 @@ static int sys_get_size(vfs_node_t* node, uint64_t address)
     return 0;
 }
 
+static int sys_exec(
+    uint64_t address
+){
+    char* path = (char*)address;
+    process_exec(vfs_root(),path);
+}
+
 // ============================================
 // Syscall dispatcher
 // ============================================
@@ -292,6 +300,9 @@ uint64_t syscall_dispatch(
             return sys_remove(fd_get(&proc->files, arg0), arg1);
         case SYS_GET_SIZE:
             return sys_get_size(fd_get(&proc->files, arg0), arg1);
+        case SYS_EXEC:
+            sys_exec(arg0);
+            return 0;
         /*case SYS_PRESENT:
             present();
             return 0;*/

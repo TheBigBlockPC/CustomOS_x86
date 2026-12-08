@@ -11,6 +11,7 @@
 #define SYS_ALLOC   5
 #define SYS_FREE    6
 #define SYS_YIELD   7
+#define SYS_EXEC   15
 //#define SYS_PRESENT 5
 
 static inline uint64_t syscall2(
@@ -133,6 +134,15 @@ static inline void sys_free(
 ) {
     syscall2(
         SYS_FREE,
+        (uint64_t)addr,
+        0
+    );
+}
+static inline void sys_exec(
+    void* addr
+) {
+    syscall2(
+        SYS_EXEC,
         (uint64_t)addr,
         0
     );

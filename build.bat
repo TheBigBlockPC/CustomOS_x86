@@ -18,7 +18,7 @@ if errorlevel 1 goto fail
 
 "%CLANG%" --target=x86_64-unknown-linux-gnu -DSYS_EXIT=3 -fuse-ld=lld -nostdlib -static -Wl,-e,_start -Wl,-Ttext=0x400000 src/programs/crt0.S src/programs/hello.c -o test_env\BIN\C_HELLO.elf
 if errorlevel 1 goto fail
-python src/programs/make_pixels.py test_env\BIN\PIXELS.RAW build\pixels-x86\pixels_image.h
+py src/programs/make_pixels.py test_env\BIN\PIXELS.RAW build\pixels-x86\pixels_image.h
 if errorlevel 1 goto fail
 "%CLANG%" --target=x86_64-unknown-linux-gnu -ffreestanding -fno-stack-protector -fno-pic -fno-pie -fuse-ld=lld -nostdlib -static -Wl,-e,_start -Wl,-Ttext=0x400000 -I build\pixels-x86 src/programs/crt0.S src/programs/pixels.c -o test_env\BIN\PIXELS.elf
 if errorlevel 1 goto fail

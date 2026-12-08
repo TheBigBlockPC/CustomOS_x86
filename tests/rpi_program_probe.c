@@ -1,4 +1,4 @@
-/* Built into temporary test images only; these execute at EL0 via parse_ELF. */
+/* Built into temporary test images only; these execute at EL0 via exec_ELF. */
 #include "../src/programs/syscall.h"
 static volatile unsigned char bss[8193];
 #define REQUIRE(c) do { if (!(c)) return __LINE__; } while (0)

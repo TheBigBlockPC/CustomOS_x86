@@ -182,7 +182,7 @@ bool load_program_headers(
     return valid_entry;
 }
 
-void parse_ELF(char* data,uint64_t filesize){
+void exec_ELF(char* data,uint64_t filesize){
     last_top = 0;
     if (filesize < sizeof(ELF_header_t)) {
         con_write("ERROR: truncated ELF header\n",0x01);

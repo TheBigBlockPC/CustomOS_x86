@@ -1,17 +1,6 @@
 {
     "configurations": [
         {
-            "name": "Win32",
-            "includePath": [
-                "${workspaceFolder}/**"
-            ],
-            "defines": [
-                "_DEBUG",
-                "UNICODE",
-                "_UNICODE"
-            ]
-        },
-        {
             "name": "clang",
             "includePath": [
                 "${workspaceFolder}/**"
@@ -21,7 +10,12 @@
                 "UNICODE",
                 "_UNICODE"
             ],
-            "compilerPath": "C:\\Users\\j.naumann\\appdata\\Local\\Programs\\LLVM\\bin\\clang",
+            "compilerPath": "${env:LOCALAPPDATA}/Programs/LLVM/bin/clang.exe",
+            "compilerArgs": [
+                "-ffreestanding",
+                "-fms-extensions"
+            ],
+            "intelliSenseMode": "windows-msvc-x64",
             "cStandard": "c17"
         }
     ],

@@ -67,4 +67,5 @@ process_t* process_get_current();
 void process_create_user_stack(process_t* process);
 void process_destroy(process_t* process);
 void* proc_allocate_kernel(uint64_t size,uint64_t usr_base,uint64_t flags);
+void process_exec(vfs_node_t* directory, const char* path);
 #endif
