@@ -14,6 +14,7 @@ uint64_t rpi_micros(void);
 void rpi_delay_us(uint64_t us);
 bool rpi_property(uint32_t* message);
 uint32_t rpi_clock_rate(uint32_t clock);
+uint32_t rpi_clock_max_rate(uint32_t clock);
 bool rpi_xhci_firmware_init(void);
 void rpi_platform_init(void);
 void rpi_timer_init(void);

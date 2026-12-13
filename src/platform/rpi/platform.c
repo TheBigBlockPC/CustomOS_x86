@@ -1,5 +1,6 @@
 #ifdef PLATFORM_RPI
 #include "rpi.h"
+#include "../../debug/core.h"
 #include "../../boot.h"
 #include "../../kernel.h"
 #include "../../paging.h"
@@ -45,16 +46,19 @@ bool rpi_property(uint32_t* buffer)
     return false;
 }
 
-uint32_t rpi_clock_rate(uint32_t clock)
+static uint32_t clock_property(uint32_t tag, uint32_t clock)
 {
     memory_zero(message, sizeof(message));
     message[0] = 8 * 4;
-    message[2] = 0x30002;
+    message[2] = tag;
     message[3] = 8;
     message[4] = 4;
     message[5] = clock;
     return rpi_property(message) && (message[4] & 0x80000000u) ? message[6] : 0;
 }
+
+uint32_t rpi_clock_rate(uint32_t clock) { return clock_property(0x30002, clock); }
+uint32_t rpi_clock_max_rate(uint32_t clock) { return clock_property(0x30004, clock); }
 
 bool rpi_xhci_firmware_init(void)
 {
@@ -125,6 +129,11 @@ static void framebuffer_init(void)
     framebuffer_bytes = message[24];
     dp_set_FB((void*)(HHDM_BASE + framebuffer_phys), message[28] / 4, 480, 640);
     dp_set_pixel_order(message[19] == 1);
+    // This handoff is in reserved physical RAM, identity mapped during boot.
+    debug_scanout.stride = message[28];
+    debug_scanout.red_low = message[19] == 1;
+    __asm__ volatile("dmb sy" ::: "memory");
+    debug_scanout.address = framebuffer_phys;
 }
 
 static uint32_t be32(const uint8_t* p)

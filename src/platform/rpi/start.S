@@ -29,6 +29,9 @@ _start:
     ldr x1, =0x30d00800             // MMU and caches off, RES1 bits.
     msr sctlr_el1, x1
     isb
+
+    bl debug_release
+
     adr x1, boot_tables
     adr x2, boot_tables_end
 .Lzero:
@@ -75,9 +78,11 @@ _start:
     isb
     ldr x1, =rpi_high_entry
     br x1
+
 .Lpark:
     wfe
     b .Lpark
+.ltorg
 .balign 4096
 boot_tables:
 boot_l0:      .skip 4096
@@ -85,7 +90,6 @@ boot_l1:      .skip 4096
 boot_high_l0: .skip 4096
 boot_high_l1: .skip 4096
 boot_tables_end:
-
 .section .text.start, "ax"
 rpi_high_entry:
     ldr x1, =__bss_start

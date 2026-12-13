@@ -1,11 +1,10 @@
 #include "types.h"
 #include "util.h"
 #include "console.h"
-#include <stddef.h>
 
-void *memset(void *dest, int value, size_t count)
+void *memset(void *dest, int value, __SIZE_TYPE__ count)
 {
-    memory_set(dest, (unsigned char)value, count);
+    memory_set(dest, count, (unsigned char)value);
     return dest;
 }
 

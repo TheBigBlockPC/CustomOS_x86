@@ -5,6 +5,9 @@
 #include "panic.h"
 #include "util.h"
 #include "vmm.h"
+#ifdef PLATFORM_RPI
+#include "platform/rpi/lcd.h"
+#endif
 
 #define RAM_FILE_LIMIT (32ULL * 1024 * 1024)
 
@@ -23,6 +26,7 @@ typedef struct vfs_entry {
     };
     uint32_t fat_cluster;
     char short_name[13];
+    bool pinned;
 } vfs_entry_t;
 
 static const vfs_ops_t ram_directory_ops, ram_file_ops, fat_directory_ops, fat_file_ops;
@@ -260,6 +264,7 @@ static int remove_entry(vfs_node_t* node, const char* name)
     if (i == UINT64_MAX) return VFS_REMOVE_MISSING;
     dynamic_list_t* children = &directory->directory.children;
     vfs_entry_t* entry = ((vfs_entry_t**)children->data)[i];
+    if (entry->pinned) return VFS_REMOVE_DENIED;
     list_remove_element(children, i);
     unlink_tree(entry);
     return VFS_REMOVE_OK;
@@ -281,6 +286,51 @@ static const vfs_ops_t fat_directory_ops = {
     .getsize = directory_size, .dealloc = dealloc
 };
 
+#ifdef PLATFORM_RPI
+static const vfs_ops_t lcd_cgram_ops;
+
+static int lcd_read(vfs_node_t* node, uint64_t offset, void* buffer, uint64_t size)
+{
+    rpi_lcd_read(node->ops == &lcd_cgram_ops, offset, buffer, size);
+    return VFS_READ_OK;
+}
+
+static int lcd_write(vfs_node_t* node, uint64_t offset, const void* buffer, uint64_t size)
+{
+    return rpi_lcd_write(node->ops == &lcd_cgram_ops, offset, buffer, size) ?
+           VFS_WRITE_OK : VFS_WRITE_DENIED;
+}
+
+static const vfs_ops_t lcd_text_ops = {
+    .read = lcd_read, .write = lcd_write, .release = release,
+    .getsize = file_size, .dealloc = dealloc
+};
+static const vfs_ops_t lcd_cgram_ops = {
+    .read = lcd_read, .write = lcd_write, .release = release,
+    .getsize = file_size, .dealloc = dealloc
+};
+
+static void add_lcd_device(vfs_entry_t* dev)
+{
+    if (!rpi_lcd_init()) return;
+    vfs_entry_t* lcd = new_entry("lcd", VFS_DIRECTORY | VFS_READONLY, &ram_directory_ops);
+    vfs_entry_t* text = new_entry("text", VFS_CHAR_DEVICE, &lcd_text_ops);
+    vfs_entry_t* cgram = new_entry("cgram", VFS_CHAR_DEVICE, &lcd_cgram_ops);
+    if (!lcd || !text || !cgram) {
+        if (lcd) vfs_release(&lcd->node);
+        if (text) vfs_release(&text->node);
+        if (cgram) vfs_release(&cgram->node);
+        return;
+    }
+    lcd->pinned = true;
+    text->file.size = RPI_LCD_TEXT_SIZE;
+    cgram->file.size = RPI_LCD_CGRAM_SIZE;
+    link_child(lcd, text);
+    link_child(lcd, cgram);
+    link_child(dev, lcd);
+}
+#endif
+
 void vfs_init(void)
 {
     vfs_entry_t* directory = new_entry("/", VFS_DIRECTORY | VFS_READONLY, &ram_directory_ops);
@@ -292,6 +342,9 @@ void vfs_init(void)
     link_child(directory, bin);
     link_child(directory, data);
     link_child(directory, dev);
+#ifdef PLATFORM_RPI
+    add_lcd_device(dev);
+#endif
     root = &directory->node;
 }
 

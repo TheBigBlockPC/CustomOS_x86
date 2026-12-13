@@ -2,8 +2,8 @@
 """Boot the Pi kernel with a QEMU raspi4b model that implements BCM2711 PCIe.
 
 Build with bash build_rpi.sh first. QEMU bypasses VideoCore/EEPROM firmware;
-This checks ARM startup, MMU, allocator, EMMC2 PIO, FAT and UART shell, plus
-PCIe xHCI keyboard input when --usb is selected.
+This checks ARM startup, MMU, allocator, EMMC2 PIO, FAT, UART shell, and
+the GPIO watchdog reset. Use --usb to also check PCIe xHCI keyboard input.
 All disks use temporary snapshots; the built image is never changed.
 """
 import argparse
@@ -83,12 +83,12 @@ def boot(args, temporary, disk, label):
         def read_qmp():
             deadline = time.monotonic() + 5
             while b'\n' not in qmp_buffer:
-                if process.poll() is not None:
-                    raise RuntimeError(f'QEMU exited: {stderr.read_text()}')
                 if time.monotonic() >= deadline:
                     raise RuntimeError(f'QMP timed out: {stderr.read_text()}')
                 if select.select([qmp_output], [], [], 0.1)[0]:
                     qmp_buffer.extend(os.read(qmp_output, 65536))
+                elif process.poll() is not None:
+                    raise RuntimeError(f'QEMU exited: {stderr.read_text()}')
             line, _, remaining = qmp_buffer.partition(b'\n')
             qmp_buffer[:] = remaining
             return json.loads(line)
@@ -106,6 +106,11 @@ def boot(args, temporary, disk, label):
                     qmp_events.append(reply)
                 if 'return' in reply:
                     return reply['return']
+
+        def qtest(command):
+            os.write(qtest_input, command.encode() + b'\n')
+            assert select.select([qtest_output], [], [], 5)[0], 'QTest did not respond'
+            assert os.read(qtest_output, 65536).strip() == b'OK'
 
         def send_keys(codes, marker=b'FS > '):
             offset = len(transcript)
@@ -131,9 +136,11 @@ def boot(args, temporary, disk, label):
         try:
             assert 'QMP' in read_qmp()
             qmp('qmp_capabilities')
-            os.write(qtest_input, b'writel 0xfd504068 0xb0\n')
-            assert select.select([qtest_output], [], [], 5)[0], 'QTest did not respond'
-            assert os.read(qtest_output, 65536).strip() == b'OK'
+            qtest('writel 0xfd504068 0xb0')
+            # QEMU models the GPIO level via GPSET0/GPCLR0, even for an
+            # input. Boot with GPIO17 held high to check that it can rearm.
+            if not disk:
+                qtest('writel 0xfe20001c 0x20000')
             qmp('cont')
             wait_for(b'> ')
             assert b'ARM64 HHDM active; low addresses unmapped' in transcript
@@ -223,9 +230,18 @@ def boot(args, temporary, disk, label):
                     assert b'USB: no supported boot keyboard found' in transcript
                 assert b'No usable storage drive' in transcript
                 assert b'No mounted filesystem' in send('fat', b'\r\n> ')
+                qtest('writel 0xfe200028 0x20000')  # GPIO17 low.
                 send('fs')
                 listing = send('ls')
                 assert b'BIN/' in listing and b'data/' in listing and b'dev/' in listing
+                qtest('writel 0xfe20001c 0x20000')  # GPIO17 high.
+                while True:
+                    event = read_qmp()
+                    if event.get('event') == 'SHUTDOWN':
+                        assert event['data']['reason'] == 'guest-reset', event
+                        break
+                assert process.wait(timeout=5) == 0
+                print('PASS: GPIO17 triggers a watchdog reset after the pin returns low', flush=True)
             suffix = ' and USB keyboard/TTY checks' if args.usb and disk else ''
             print(f'PASS: Pi {label} boot and UART/filesystem checks{suffix}' +
                   ('; concurrent ELF programs, graphics and exit' if disk else ''), flush=True)
